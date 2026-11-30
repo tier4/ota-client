@@ -23,7 +23,7 @@ import pytest_mock
 import requests.exceptions as requests_exc
 from requests import Response
 
-from ota_metadata.errors import ImageMetadataInvalid
+from ota_metadata.errors import ImageMetadataInvalid, ImagePayloadNotFound
 from otaclient import errors as ota_errors
 from otaclient.ota_core import _common
 from otaclient.ota_core._common import (
@@ -156,9 +156,24 @@ class TestMetadataDownloadErrHandler:
                 raise DownloadInactiveTimeout("downloader stuck for 300 seconds, abort")
 
     def test_image_metadata_invalid(self):
-        with pytest.raises(ota_errors.OTAImageInvalid):
+        with pytest.raises(ota_errors.OTAImageInvalid) as exc_info:
             with metadata_download_err_handler():
                 raise ImageMetadataInvalid("broken")
+        assert exc_info.value.failure_errcode_str == "E422"
+
+    def test_no_payload_for_this_ecu(self):
+        """A valid image without this ECU's payload is E464, not E422's "broken"."""
+        with pytest.raises(ota_errors.OTAImageNoPayloadForECU) as exc_info:
+            with metadata_download_err_handler():
+                raise ImagePayloadNotFound("the OTA image has no payload for ECU 'x'")
+        assert exc_info.value.failure_errcode_str == "E464"
+        assert exc_info.value.get_failure_reason() == (
+            "E464: failed to complete OTA as the OTA image has no payload for this ECU, "
+            "please check that the image is built for this ECU's ID and OTA release key; "
+            "detail: the OTA image has no payload for ECU 'x'"
+        )
+        # a more specific E422, as E404 is
+        assert isinstance(exc_info.value, ota_errors.OTAImageInvalid)
 
     def test_other_failure(self):
         with pytest.raises(ota_errors.OTAMetaDownloadFailed):

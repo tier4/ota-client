@@ -79,6 +79,7 @@ class OTAErrorCode(int, Enum):
     E_METADATAJWT_INVALID = 461
     E_BOOTCONTROL_BSP_VERSION_COMPATIBILITY_FAILED = 462
     E_OVERLAY_NOT_APPLICABLE = 463
+    E_OTA_IMAGE_NO_PAYLOAD_FOR_ECU = 464
     # client update
     E_CLIENT_UPDATE_SAME_VERSIONS = 470
     # aborted by the requester(client closed request)
@@ -285,6 +286,17 @@ class OTAImageNotFound(OTAImageInvalid):
     failure_description: str = (
         "failed to complete OTA as OTA image(or some of its files) is not found(HTTP 404), "
         "please check the OTA image URL"
+    )
+
+
+class OTAImageNoPayloadForECU(OTAImageInvalid):
+    """The OTA image is valid but lists no payload for this ECU: no payload of
+    any kind for its ECU ID with its OTA release key."""
+
+    failure_errcode: OTAErrorCode = OTAErrorCode.E_OTA_IMAGE_NO_PAYLOAD_FOR_ECU
+    failure_description: str = (
+        "failed to complete OTA as the OTA image has no payload for this ECU, "
+        "please check that the image is built for this ECU's ID and OTA release key"
     )
 
 

@@ -87,6 +87,7 @@ class TestErrorCodeDefinition:
             "OTABusy",
             "InvalidStatusForOTARollback",
             "OTAImageInvalid",
+            "OTAImageNoPayloadForECU",
             "MetadataJWTVerficationFailed",
             "MetadataJWTInvalid",
             "BootControlBSPVersionCompatibilityFailed",

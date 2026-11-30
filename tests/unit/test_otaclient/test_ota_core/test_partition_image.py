@@ -575,8 +575,12 @@ class TestDownloadMetadata:
         server(_served)
         _updater = make_updater(tmp_path / "session")
 
-        with pytest.raises(ota_errors.OTAImageInvalid, match="no partition-based"):
+        with pytest.raises(ota_errors.OTAImageNoPayloadForECU) as exc_info:
             read_metadata(_updater, _served, pool=pool)
+        assert str(exc_info.value).endswith(
+            "the OTA image has no payload for ECU 'autoware' with release key 'dev'; "
+            "it has payloads for ECU perception"
+        )
 
     @pytest.mark.parametrize(
         "with_artifact_type",

@@ -36,6 +36,7 @@ from ota_image_libs.v1.file_table.db import FileTableDBHelper
 
 from ota_metadata.errors import (
     ImageMetadataInvalid,
+    ImagePayloadNotFound,
     NoCAStoreAvailable,
     SignCertInvalid,
 )
@@ -392,6 +393,12 @@ def metadata_download_err_handler():
         _err_msg = f"failed to verify sign certificate: {e}"
         logger.error(_err_msg, exc_info=e)
         raise ota_errors.MetadataJWTVerficationFailed(_err_msg, module=__name__) from e
+    except ImagePayloadNotFound as e:
+        # a valid image built for other ECUs or another release key: not E422's
+        #   "broken", which sends the reader after the image's integrity
+        _err_msg = f"{e}"
+        logger.error(_err_msg)
+        raise ota_errors.OTAImageNoPayloadForECU(_err_msg, module=__name__) from e
     except ImageMetadataInvalid as e:
         _err_msg = f"image metadata invalid: {e}"
         logger.error(_err_msg, exc_info=e)
