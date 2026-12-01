@@ -34,13 +34,19 @@ from ota_image_libs.v1.file_table import FILE_TABLE_FNAME
 from ota_image_libs.v1.file_table.db import FileTableDBHelper
 from ota_image_libs.v1.image_config.schema import ImageConfig
 from ota_image_libs.v1.image_config.sys_config import SysConfig
-from ota_image_libs.v1.image_index.schema import ImageIdentifier, ImageIndex
+from ota_image_libs.v1.image_index.schema import (
+    IMAGE_PAYLOAD_DESCRIPTORS,
+    ImageIdentifier,
+    ImageIndex,
+)
 from ota_image_libs.v1.image_manifest.schema import ImageManifest
 from ota_image_libs.v1.index_jwt.utils import (
     decode_index_jwt_with_verification,
     get_index_jwt_sign_cert_chain,
 )
 from ota_image_libs.v1.otaclient_package.schema import OTAClientPackageManifest
+from ota_image_libs.v1.overlay.schema import OverlayManifest
+from ota_image_libs.v1.partition_image.schema import PartitionImageManifest
 from ota_image_libs.v1.resource_table import RESOURCE_TABLE_FNAME
 from ota_image_libs.v1.resource_table.db import ResourceTableDBHelper
 
@@ -48,7 +54,7 @@ from ota_metadata.utils.cert_store import CAStoreMap
 from otaclient_common.common import urljoin_ensure_base
 from otaclient_common.download_info import DownloadInfo
 
-from .errors import ImageMetadataInvalid, SignCertInvalid
+from .errors import ImageMetadataInvalid, ImagePayloadNotFound, SignCertInvalid
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +69,53 @@ def _get_arch() -> Literal["x86_64", "arm64"] | None:
         return "x86_64"
     if _arch in ["aarch64", "arm64"]:
         return "arm64"
+
+
+# How many other ECUs a missing-payload message names: the failure_reason keeps
+#   only the first 256 chars of its detail.
+_OTHER_ECUS_IN_MESSAGE = 6
+
+
+def _payload_kind(descriptor: object) -> str:
+    if isinstance(descriptor, OverlayManifest.Descriptor):
+        return "overlay"
+    if isinstance(descriptor, PartitionImageManifest.Descriptor):
+        return "partition-based"
+    return "file-based"
+
+
+def no_payload_message(image_index: ImageIndex, image_id: ImageIdentifier) -> str:
+    """Say that the index has no payload for <image_id>, and what it has instead.
+
+    The image is valid: it was built for other ECUs, or for this ECU with another
+    release key. Naming which tells the two apart, so that the message points at the
+    release or the image build rather than at a broken image.
+    """
+    _ecu_id = image_id.ecu_id
+    _key = getattr(image_id.release_key, "value", image_id.release_key)
+    _msg = f"the OTA image has no payload for ECU {_ecu_id!r} with release key {_key!r}"
+
+    _this_ecu: set[str] = set()
+    _other_ecus: set[str] = set()
+    for _entry in image_index.manifests:
+        if not isinstance(_entry, IMAGE_PAYLOAD_DESCRIPTORS):
+            continue
+        _id = _entry.image_identifier
+        if _id.ecu_id == _ecu_id:
+            _other_key = getattr(_id.release_key, "value", _id.release_key)
+            _this_ecu.add(f"{_other_key}({_payload_kind(_entry)})")
+        else:
+            _other_ecus.add(_id.ecu_id)
+
+    if _this_ecu:
+        return f"{_msg}; it has this ECU's payload for release key {', '.join(sorted(_this_ecu))}"
+    if _other_ecus:
+        _names = sorted(_other_ecus)
+        _listed = ", ".join(_names[:_OTHER_ECUS_IN_MESSAGE])
+        if len(_names) > _OTHER_ECUS_IN_MESSAGE:
+            _listed += f" and {len(_names) - _OTHER_ECUS_IN_MESSAGE} more"
+        return f"{_msg}; it has payloads for ECU {_listed}"
+    return f"{_msg}; it has no ECU payload"
 
 
 class OTAImageHelper:
@@ -197,8 +250,8 @@ class OTAImageHelper:
                     f"the payload for {_image_identifier} is an overlay, "
                     "which this update was not routed to"
                 )
-            raise ImageMetadataInvalid(
-                f"image indicated by {_image_identifier} cannot be found in OTA image!"
+            raise ImagePayloadNotFound(
+                no_payload_message(_image_index, _image_identifier)
             )
         with condition:
             yield [

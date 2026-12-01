@@ -38,21 +38,23 @@ from ota_image_libs.v1.media_types import (
 from ota_image_libs.v1.overlay.schema import OverlayManifest
 from ota_image_libs.v1.partition_image.schema import PartitionImageManifest
 
-from ota_metadata.errors import ImageMetadataInvalid
+from ota_metadata.errors import ImageMetadataInvalid, ImagePayloadNotFound
 from ota_metadata.utils.cert_store import CAStoreMap
 from ota_metadata.v1 import OTAImageHelper
 
 THIS_ECU = ImageIdentifier("autoware", OTAReleaseKey.dev)
 
 
-def _descriptor(cls, *, ecu: str, artifact_type: str | None = None):
+def _descriptor(
+    cls, *, ecu: str, artifact_type: str | None = None, release_key: str = "dev"
+):
     _raw = {
         "mediaType": IMAGE_MANIFEST,
         "digest": f"sha256:{'1' * 64}",
         "size": 1210,
         "annotations": {
             "vnd.tier4.pilot-auto.platform.ecu": ecu,
-            "vnd.tier4.ota.release-key": "dev",
+            "vnd.tier4.ota.release-key": release_key,
         },
     }
     if artifact_type is not None:
@@ -91,7 +93,7 @@ def select(helper: OTAImageHelper):
 
 
 def test_a_partition_based_payload_for_this_ecu_is_refused_as_such(tmp_path: Path):
-    """Not "cannot be found": the payload is there, and it is not one a slot rebuilt
+    """Not "no payload for this ECU": the payload is there, and it is not one a slot rebuilt
     from files can take."""
     _helper = helper_with(tmp_path, partition_based_payload("autoware"))
 
@@ -113,12 +115,60 @@ def test_an_overlay_for_this_ecu_is_refused_as_such(tmp_path: Path):
         select(_helper)
 
 
-def test_an_image_with_nothing_for_this_ecu_is_still_not_found(tmp_path: Path):
+def test_an_image_with_nothing_for_this_ecu_names_the_ecus_it_is_for(tmp_path: Path):
+    """A valid image built for other ECUs: not found, and the message says which
+    ECUs the image is for, so that it does not read as a broken image."""
     _helper = helper_with(
         tmp_path, file_based_payload("perception"), partition_based_payload("main")
     )
 
-    with pytest.raises(ImageMetadataInvalid, match="cannot be found"):
+    with pytest.raises(ImagePayloadNotFound) as exc_info:
+        select(_helper)
+
+    assert str(exc_info.value) == (
+        "the OTA image has no payload for ECU 'autoware' with release key 'dev'; "
+        "it has payloads for ECU main, perception"
+    )
+    # still an invalid image's metadata to a caller that knows only that
+    assert isinstance(exc_info.value, ImageMetadataInvalid)
+
+
+def test_this_ecus_payload_for_another_release_key_is_named(tmp_path: Path):
+    """An overlay image built only for the prd release key, sent to a dev ECU."""
+    _overlay_prd = _descriptor(
+        OverlayManifest.Descriptor,
+        ecu="autoware",
+        artifact_type=OVERLAY_ARTIFACT,
+        release_key="prd",
+    )
+    _helper = helper_with(tmp_path, _overlay_prd, file_based_payload("main"))
+
+    with pytest.raises(ImagePayloadNotFound) as exc_info:
+        select(_helper)
+
+    assert str(exc_info.value) == (
+        "the OTA image has no payload for ECU 'autoware' with release key 'dev'; "
+        "it has this ECU's payload for release key prd(overlay)"
+    )
+
+
+def test_many_other_ecus_are_cut_short(tmp_path: Path):
+    """failure_reason keeps 256 chars of the detail: the list of ECUs is capped."""
+    _ecus = [f"ecu{i:02d}" for i in range(10)]
+    _helper = helper_with(tmp_path, *(file_based_payload(e) for e in _ecus))
+
+    with pytest.raises(ImagePayloadNotFound) as exc_info:
+        select(_helper)
+
+    assert str(exc_info.value).endswith(
+        "it has payloads for ECU ecu00, ecu01, ecu02, ecu03, ecu04, ecu05 and 4 more"
+    )
+
+
+def test_an_image_with_no_ecu_payload_at_all_says_so(tmp_path: Path):
+    _helper = helper_with(tmp_path)
+
+    with pytest.raises(ImagePayloadNotFound, match="it has no ECU payload$"):
         select(_helper)
 
 

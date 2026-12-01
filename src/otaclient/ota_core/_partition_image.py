@@ -72,6 +72,7 @@ from ota_image_libs.v1.update_agent_package.schema import (
 from typing_extensions import Unpack
 
 from ota_metadata.utils.cert_store import CAStoreMap
+from ota_metadata.v1 import no_payload_message
 from otaclient import errors as ota_errors
 from otaclient._status_monitor import (
     SetUpdateMetaReport,
@@ -302,6 +303,11 @@ class PartitionImageUpdater:
                 raise ota_errors.OTAImageInvalid(
                     f"the payload for {self._image_id} is file-based, which this ECU, "
                     "whose slots are written as partition images, does not apply",
+                    module=__name__,
+                )
+            if image_index.find_image_payload(self._image_id) is None:
+                raise ota_errors.OTAImageNoPayloadForECU(
+                    no_payload_message(image_index, self._image_id),
                     module=__name__,
                 )
             raise ota_errors.OTAImageInvalid(

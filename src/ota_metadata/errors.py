@@ -20,4 +20,9 @@ class SignCertInvalid(Exception): ...
 class ImageMetadataInvalid(Exception): ...
 
 
+class ImagePayloadNotFound(ImageMetadataInvalid):
+    """The image index lists no payload, of any kind, for the ECU: the image is
+    valid, and was built for other ECUs or another release key."""
+
+
 class NoCAStoreAvailable(Exception): ...
