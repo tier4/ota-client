@@ -78,9 +78,17 @@ from otaclient._status_monitor import (
     SetUpdateMetaReport,
     UpdateProgressReport,
 )
-from otaclient._types import AbortState, MultipleECUStatusFlags, UpdatePhase
+from otaclient._types import (
+    AbortState,
+    FailureType,
+    MultipleECUStatusFlags,
+    UpdatePhase,
+)
 from otaclient._utils import safe_dir_name
-from otaclient.boot_control.protocol import PartitionInstallError
+from otaclient.boot_control.protocol import (
+    PartitionInstallerVerdict,
+    PartitionInstallError,
+)
 from otaclient.metrics import OTAMetricsData
 from otaclient.ota_core import _partition_image as _mod
 from otaclient.ota_core import _updater_base as _base
@@ -1085,11 +1093,36 @@ class TestDownloadAndApply:
         assert _installer.installed["release_key"] == "dev"
 
     def test_a_refused_payload_is_a_failed_update(self, tmp_path: Path):
+        """The installer's own verdict, before any reboot: the ECU runs the slot it
+        ran, and takes the next update (E546, recoverable, a kind of E542)."""
         _updater = make_updater(
-            tmp_path, FakeInstaller(install_error=PartitionInstallError("refused"))
+            tmp_path, FakeInstaller(install_error=PartitionInstallerVerdict("refused"))
         )
-        with pytest.raises(ota_errors.ApplyOTAUpdateFailed, match="did not apply"):
+        with pytest.raises(
+            ota_errors.PartitionInstallFailed, match="did not apply"
+        ) as e:
             _updater.apply(version="2.9.0")
+        assert isinstance(e.value, ota_errors.ApplyOTAUpdateFailed)
+        assert e.value.failure_type == FailureType.RECOVERABLE
+        assert e.value.get_failure_reason().startswith("E546: ")
+
+    def test_an_installer_that_did_not_end_by_itself_stays_unrecoverable(
+        self, tmp_path: Path
+    ):
+        """Not run, overran its time or killed: what it left is not known (E542)."""
+        _updater = make_updater(
+            tmp_path,
+            FakeInstaller(
+                install_error=PartitionInstallError(
+                    "the DPI did not finish install within 3600s"
+                )
+            ),
+        )
+        with pytest.raises(ota_errors.ApplyOTAUpdateFailed, match="did not apply") as e:
+            _updater.apply(version="2.9.0")
+        assert not isinstance(e.value, ota_errors.PartitionInstallFailed)
+        assert e.value.failure_type == FailureType.UNRECOVERABLE
+        assert e.value.get_failure_reason().startswith("E542: ")
 
 
 #
@@ -1400,10 +1433,12 @@ class TestExecute:
         _updater = make_full_updater(
             tmp_path,
             pool=pool,
-            installer=FakeInstaller(install_error=PartitionInstallError("refused")),
+            installer=FakeInstaller(
+                install_error=PartitionInstallerVerdict("refused")
+            ),
         )
 
-        with pytest.raises(ota_errors.ApplyOTAUpdateFailed, match="did not apply"):
+        with pytest.raises(ota_errors.PartitionInstallFailed, match="did not apply"):
             _updater.execute()
 
         _boot_controller: FakeBootController = _updater._boot_controller  # type: ignore[assignment]
@@ -1424,10 +1459,13 @@ class TestExecute:
             installer=FakeInstaller(install_error=RuntimeError("boom")),
         )
 
-        with pytest.raises(ota_errors.ApplyOTAUpdateFailed, match="unspecific"):
+        with pytest.raises(ota_errors.ApplyOTAUpdateFailed, match="unspecific") as e:
             _updater.execute()
 
         assert _updater._boot_controller.failed is True  # type: ignore[attr-defined]
+        # otaclient's own failure, not the installer's verdict: as before
+        assert not isinstance(e.value, ota_errors.PartitionInstallFailed)
+        assert e.value.failure_type == FailureType.UNRECOVERABLE
 
     def test_a_boot_control_that_fails_before_the_write_is_a_pre_update_failure(
         self, tmp_path: Path, pool, server, index_verified_from

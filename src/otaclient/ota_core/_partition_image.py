@@ -83,6 +83,7 @@ from otaclient._utils import safe_dir_name
 from otaclient.boot_control.protocol import (
     BootControllerProtocol,
     PartitionInstallerProtocol,
+    PartitionInstallerVerdict,
     PartitionInstallError,
 )
 from otaclient.configs.cfg import ecu_info
@@ -536,7 +537,15 @@ class PartitionImageUpdater:
                 release_key=self._image_id.release_key.value,
                 on_progress=on_progress,
             )
+        except PartitionInstallerVerdict as e:
+            # The installer's own failure, before any reboot: what it does on a
+            #   failure has run, the ECU runs the slot it ran, and the next update
+            #   writes the standby slot again.
+            raise ota_errors.PartitionInstallFailed(
+                f"the installer did not apply the payload: {e!r}", module=__name__
+            ) from e
         except PartitionInstallError as e:
+            # Not run, overran its time or killed: what it left is not known.
             raise ota_errors.ApplyOTAUpdateFailed(
                 f"the installer did not apply the payload: {e!r}", module=__name__
             ) from e

@@ -124,6 +124,13 @@ class PartitionInstallError(Exception):
     """The partition installer refused the payload, failed, or could not be run."""
 
 
+class PartitionInstallerVerdict(PartitionInstallError):
+    """The installer ran to its end and failed the operation itself, with its reason:
+    what it does on a failure (an abort, a release, a rollback) has run, and what it
+    leaves is what it says. Not raised for an installer that could not be run, did not
+    finish in time or was killed: what that one left is not known."""
+
+
 @runtime_checkable
 class PartitionInstallerProtocol(Protocol):
     """What writes a partition-based OTA image payload on this device.
@@ -175,7 +182,9 @@ class PartitionInstallerProtocol(Protocol):
                 partition and data image together), as it is made.
 
         Raises:
-            PartitionInstallError: when the payload is refused or the write fails.
+            PartitionInstallerVerdict: when the installer refuses the payload or fails
+                the write itself, with its reason; it arms nothing it did not finish.
+            PartitionInstallError: when it could not be run or did not end by itself.
         """
 
 

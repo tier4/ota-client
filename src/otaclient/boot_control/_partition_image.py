@@ -62,7 +62,7 @@ from otaclient_common._io import (
     write_str_to_file_atomic,
 )
 
-from ._dpi import DPIError, DPIProtocol, dpi_from_ecu_info
+from ._dpi import DPIError, DPIProtocol, DPIVerdict, dpi_from_ecu_info
 from ._image_version_file import resolve_active_slot_version_detail
 from ._ota_status_control import OTAStatusFilesControl
 from ._platform_paths import OTA_STATUS_DNAME, STAGING_DPATH, STATE_DPATHS
@@ -174,6 +174,12 @@ class PartitionImageBootController:
 
             self._switch_concluded = False
             self._not_committed: str | None = None
+            # a boot after the staging that is no switching boot: the ECU is on the
+            #   slot it ran the update from
+            self._back_on_the_slot_it_ran = False
+            # the DPI's resume ended by itself with why it did not commit, rather than
+            #   not running or overrunning its time
+            self._not_committed_by_the_dpi = False
             self._ota_status_control = OTAStatusFilesControl(
                 active_slot=self._layout.active_slot,
                 standby_slot=self._layout.standby_slot,
@@ -184,6 +190,7 @@ class PartitionImageBootController:
             if self._switch_concluded:
                 self._forget_the_staging_boot()
             elif self._a_reboot_followed_the_staging():
+                self._back_on_the_slot_it_ran = True
                 self._conclude_a_boot_that_did_not_switch()
                 self._forget_the_staging_boot()
             self._record_why_the_trial_was_not_committed()
@@ -275,6 +282,7 @@ class PartitionImageBootController:
         except DPIError as e:
             logger.error(f"the staged update was not committed: {e!r}")
             self._not_committed = str(e)
+            self._not_committed_by_the_dpi = isinstance(e, DPIVerdict)
             return False
         logger.info(f"the DPI concluded: now running {_version}")
         return True
@@ -287,6 +295,13 @@ class PartitionImageBootController:
         status file written with it, and the status control rewrites that file
         while it concludes the boot. A reason otaclient already recorded for this
         FAILURE (an update that failed before its reboot) is kept.
+
+        Back on the slot the update ran from, with the DPI's own verdict that the
+        staged slot was not committed, the ECU is where it was before the update
+        and takes the next one: recoverable (E560). On the staged slot itself,
+        which the DPI did not commit, the platform has yet to take the ECU back;
+        and a resume that could not be run or overran its time left what it was
+        doing unknown: both as before (E557).
         """
         if self._not_committed is None or (
             self._ota_status_control.booted_ota_status
@@ -295,7 +310,12 @@ class PartitionImageBootController:
             return
         if self._ota_status_control.load_booted_failure_info() is not None:
             return
-        _err = ota_errors.BootControlSwitchBootFailed(
+        _err_cls = (
+            ota_errors.BootControlSwitchBootReverted
+            if self._back_on_the_slot_it_ran and self._not_committed_by_the_dpi
+            else ota_errors.BootControlSwitchBootFailed
+        )
+        _err = _err_cls(
             f"the DPI did not commit the trial boot: {self._not_committed}",
             module=__name__,
         )

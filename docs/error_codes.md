@@ -91,6 +91,7 @@ After otaclient restarts or the ECU reboots, the saved failure is reported again
 | E543 | `E_POSTUPDATE_FAILED` | unrecoverable | otaclient side post-update failed(persist files, OTA image metadata preserving), boot control is not included. |
 | E544 | `E_OVERLAY_APPLY_FAILED` | recoverable | An overlay could not be put in place(unpacking, mounting, a slot's `apply`, recording its release), and the ECU was put back to what it had before the update: the overlay before(or none) and the release it reported. What an `apply` of the failed overlay restarted reads the failed overlay's files until it restarts again, unless the overlay before fills that slot(its `apply` runs again). |
 | E545 | `E_OVERLAY_RESTORE_FAILED` | unrecoverable | As `E544`, but what the ECU had before the update could not be put back either. |
+| E546 | `E_PARTITION_INSTALL_FAILED` | recoverable | The installer(the DPI) of a partition-based layout refused the payload or failed the write itself, with its reason, before any reboot: its failure handling has run, the ECU runs the slot it ran before the update, and the next update writes the standby slot again. An installer that could not be run, overran its time or was killed is `E542`. A sub-class of `E542`. |
 | E550 | `E_BOOTCONTROL_STARTUP_ERR` | unrecoverable | Boot controller failed to start up. |
 | E551 | `E_BOOTCONTROL_PREUPDATE_FAILED` | unrecoverable | Boot controller pre-update failed(not covered by `E552`/`E553`). |
 | E552 | `E_BOOTCONTROL_STANDBY_SLOT_PREPARE_FAILED` | unrecoverable | Boot controller failed to prepare(format) the standby slot device. |
@@ -101,6 +102,7 @@ After otaclient restarts or the ECU reboots, the saved failure is reported again
 | E557 | `E_BOOTCONTROL_SWITCH_BOOT_FAILED` | unrecoverable | Boot controller failed to switch boot to the standby slot. |
 | E558 | `E_BOOTCONTROL_PREROLLBACK_FAILED` | unrecoverable | Boot controller pre-rollback failed. |
 | E559 | `E_BOOTCONTROL_POSTROLLBACK_FAILED` | unrecoverable | Boot controller post-rollback failed. |
+| E560 | `E_BOOTCONTROL_SWITCH_BOOT_REVERTED` | recoverable | On a partition-based layout, the staged slot was not committed and the ECU is back on the slot it ran before the update(its trial boot did not take, or was not reached), as the installer's resume said itself. A resume that could not be run or overran its time, or an ECU still on the staged slot, is `E557`. A sub-class of `E557`. |
 
 ## Legacy error codes
 

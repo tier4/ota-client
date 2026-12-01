@@ -38,10 +38,12 @@ from otaclient.boot_control._dpi import (
     TERMINATE_GRACE,
     DPIClient,
     DPIError,
+    DPIVerdict,
     SlotLayout,
 )
 from otaclient.boot_control.protocol import (
     PartitionInstallerProtocol,
+    PartitionInstallerVerdict,
     PartitionInstallError,
 )
 
@@ -221,10 +223,21 @@ class TestInstall:
             "print('the delta applies to a9ec... which is not what /dev/sda3 holds', file=sys.stderr)\n"
             "sys.exit(1)",
         )
-        with pytest.raises(DPIError, match="exit 1: the delta applies"):
+        with pytest.raises(DPIError, match="exit 1: the delta applies") as _exc:
             DPIClient(_dpi).install(
                 package=Path("p"), version="1", ecu_id="autoware", release_key="dev"
             )
+        # the DPI's own verdict: its failure handling ran
+        assert isinstance(_exc.value, PartitionInstallerVerdict)
+
+    def test_an_install_ended_by_a_signal_is_no_verdict(self, tmp_path: Path):
+        """What a DPI killed mid-write left is not known: no verdict of its own."""
+        _dpi = fake_dpi(tmp_path, "import os, signal; os.kill(os.getpid(), signal.SIGKILL)")
+        with pytest.raises(DPIError, match="exit -9") as _exc:
+            DPIClient(_dpi).install(
+                package=Path("p"), version="1", ecu_id="autoware", release_key="dev"
+            )
+        assert not isinstance(_exc.value, PartitionInstallerVerdict)
 
 
 class TestResume:
@@ -240,8 +253,14 @@ class TestResume:
             "print('staged 1.7.2 on rootfs_a but booted rootfs_b; the update did not take: failed: fhs-fail.service', file=sys.stderr)\n"
             "sys.exit(1)",
         )
-        with pytest.raises(DPIError, match="did not take"):
+        with pytest.raises(DPIVerdict, match="did not take"):
             DPIClient(_dpi).resume()
+
+    def test_a_resume_ended_by_a_signal_is_no_verdict(self, tmp_path: Path):
+        _dpi = fake_dpi(tmp_path, "import os, signal; os.kill(os.getpid(), signal.SIGKILL)")
+        with pytest.raises(DPIError) as _exc:
+            DPIClient(_dpi).resume()
+        assert not isinstance(_exc.value, DPIVerdict)
 
     def test_a_failed_resume_reports_the_dpis_own_sentence(self, tmp_path: Path):
         """What FMS shows is the DPI's ERROR line alone: its log prefix and the INFO
@@ -457,8 +476,9 @@ class TestRunning:
             "import time; print('PROGRESS 0'); sys.stdout.flush(); time.sleep(60)",
         )
         _started = time.monotonic()
-        with pytest.raises(DPIError, match=r"did not finish resume within 1s"):
+        with pytest.raises(DPIError, match=r"did not finish resume within 1s") as _exc:
             DPIClient(_dpi)._run(["resume"], timeout=1)
+        assert not isinstance(_exc.value, DPIVerdict), "what it was doing is not known"
         assert time.monotonic() - _started < TERMINATE_GRACE
 
     def test_a_dpi_that_ignores_sigterm_is_killed(self, tmp_path: Path, monkeypatch):
