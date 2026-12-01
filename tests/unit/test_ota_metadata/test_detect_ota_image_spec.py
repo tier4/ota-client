@@ -58,7 +58,7 @@ def mock_downloader_pool(mocker: MockerFixture):
 def test_check_if_ota_image_v1_status(
     status_code, expected, mock_downloader_pool, mocker: MockerFixture
 ):
-    """The hint-file response code drives the v1 decision."""
+    """The hint-file response code drives the v1 decision, at the first answer."""
     pool, downloader = mock_downloader_pool
 
     resp = mocker.MagicMock()
@@ -69,6 +69,7 @@ def test_check_if_ota_image_v1_status(
         check_if_ota_image_v1("https://example.com/ota", downloader_pool=pool)
         is expected
     )
+    assert downloader._session.get.call_count == 1
     pool.release_instance.assert_called_once()
 
 
@@ -91,23 +92,57 @@ def test_check_if_ota_image_v1_force_http_url_rewrite(
     assert called_url.endswith("oci-layout")
 
 
-def test_check_if_ota_image_v1_retries_then_gives_up(
-    mock_downloader_pool, mocker: MockerFixture
+@pytest.mark.parametrize(
+    "failure",
+    (
+        pytest.param({"status": HTTPStatus.INTERNAL_SERVER_ERROR}, id="500"),
+        pytest.param({"status": HTTPStatus.TOO_MANY_REQUESTS}, id="429"),
+        pytest.param({"status": HTTPStatus.REQUEST_TIMEOUT}, id="408"),
+        pytest.param({"error": ConnectionError("Network is unreachable")}, id="link"),
+        pytest.param({"error": TimeoutError("read timed out")}, id="timeout"),
+    ),
+)
+def test_check_if_ota_image_v1_cannot_tell_once_the_retries_are_spent(
+    failure, mock_downloader_pool, mocker: MockerFixture
 ):
-    """Transient failures (non-categorised statuses + exceptions) retry RETRY_TIMES then fail."""
+    """A server that was not reached says nothing about the image: retried
+    RETRY_TIMES, then None (the caller reports a failed download), never the
+    legacy verdict."""
     pool, downloader = mock_downloader_pool
 
-    resp_500 = mocker.MagicMock()
-    resp_500.status_code = HTTPStatus.INTERNAL_SERVER_ERROR
-    downloader._session.get.return_value = resp_500
+    if "error" in failure:
+        downloader._session.get.side_effect = failure["error"]
+    else:
+        resp = mocker.MagicMock()
+        resp.status_code = failure["status"]
+        downloader._session.get.return_value = resp
 
     mocker.patch(f"{MODULE}.time.sleep")
 
     assert (
-        check_if_ota_image_v1("https://example.com/ota", downloader_pool=pool) is False
+        check_if_ota_image_v1("https://example.com/ota", downloader_pool=pool) is None
     )
     assert downloader._session.get.call_count == detect_ota_image_ver.RETRY_TIMES
     pool.release_instance.assert_called_once()
+
+
+def test_check_if_ota_image_v1_retries_what_may_pass(
+    mock_downloader_pool, mocker: MockerFixture
+):
+    """The link coming back within the retries gives the server's verdict."""
+    pool, downloader = mock_downloader_pool
+    mocker.patch(f"{MODULE}.time.sleep")
+    resp_404 = mocker.MagicMock()
+    resp_404.status_code = HTTPStatus.NOT_FOUND
+    downloader._session.get.side_effect = [
+        ConnectionError("Network is unreachable"),
+        resp_404,
+    ]
+
+    assert (
+        check_if_ota_image_v1("https://example.com/ota", downloader_pool=pool) is False
+    )
+    assert downloader._session.get.call_count == 2
 
 
 #

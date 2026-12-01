@@ -482,7 +482,16 @@ class OTAClient:
             )
 
             _no_ca_err = "no CA chains are installed, reject any OTA update"
-            if check_if_ota_image_v1(url_base, downloader_pool=download_pool):
+            _is_v1 = check_if_ota_image_v1(url_base, downloader_pool=download_pool)
+            if _is_v1 is None:
+                # Not a verdict on the image: the server was not reached (or kept
+                #   failing), so the update is retried later, not refused as legacy.
+                raise ota_errors.OTAMetaDownloadFailed(
+                    "the OTA image server could not be reached to tell the "
+                    "image's version",
+                    module=__name__,
+                )
+            if _is_v1:
                 logger.info(f"{url_base} hosts new OTA image version1")
                 self._metrics.ota_image_format = OTAImageFormat.V1
                 if not self.ca_store:

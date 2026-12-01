@@ -117,6 +117,11 @@ class TestOTAClient:
             f"{OTA_CORE_MAIN_MODULE}.get_boot_controller",
             return_value=self.boot_controller,
         )
+        # The image server hosts a legacy image unless a test says otherwise: an
+        #   answer, not a probe of OTA_IMAGE_URL, which is no URL to reach.
+        mocker.patch(
+            f"{OTA_CORE_MAIN_MODULE}.check_if_ota_image_v1", return_value=False
+        )
 
         self.ota_client = OTAClient(
             ecu_status_flags=ecu_status_flags,
@@ -336,6 +341,48 @@ class TestOTAClient:
 
         assert self.ota_client.live_ota_status == OTAStatus.SUCCESS
         assert [_c[0] for _c in _order.mock_calls] == ["wait", "exit"]
+
+    def test_an_image_server_not_reached_is_a_failed_download_not_a_legacy_image(
+        self, mocker: pytest_mock.MockerFixture
+    ):
+        """The image's version could not be told (the server was not reached): a
+        recoverable network error, not E422 for a legacy image on this layout."""
+
+        class _PartitionLayoutBootController(
+            BootControllerProtocol, PartitionLayoutBootControllerProtocol, Protocol
+        ): ...
+
+        _boot_controller = mocker.MagicMock(spec=_PartitionLayoutBootController)
+        self.ota_client.boot_controller = _boot_controller
+        self.ota_client.ca_store = mocker.MagicMock()
+        self.ota_client.ca_chains_store = mocker.MagicMock()
+        mocker.patch(f"{OTA_CORE_MAIN_MODULE}.check_if_ota_image_v1", return_value=None)
+        _legacy_updater_cls = mocker.patch(
+            f"{OTA_CORE_MAIN_MODULE}.OTAUpdaterForLegacyOTAImage"
+        )
+        _partition_updater_cls = mocker.patch(
+            f"{OTA_CORE_MAIN_MODULE}.OTAUpdaterForPartitionImage"
+        )
+        mocker.patch.object(type(self.ota_client._metrics), "publish")
+
+        self.ota_client.update(
+            request=UpdateRequestV2(
+                version=self.UPDATE_FIRMWARE_VERSION,
+                url_base=self.OTA_IMAGE_URL,
+                cookies_json=self.UPDATE_COOKIES_JSON,
+                request_id="test-request-id",
+                session_id="test_an_image_server_not_reached",
+            )
+        )
+
+        _legacy_updater_cls.assert_not_called()
+        _partition_updater_cls.assert_not_called()
+        _boot_controller.pre_update.assert_not_called()
+        assert self.ota_client.live_ota_status == OTAStatus.FAILURE
+        _kwargs = _boot_controller.store_failure_info.call_args.kwargs
+        _code = int(ota_errors.OTAErrorCode.E_OTAMETA_DOWNLOAD_FAILED)
+        assert _kwargs["failure_reason"].startswith(f"E{_code}: "), _kwargs
+        assert _kwargs["failure_type"] == FailureType.RECOVERABLE
 
     def test_a_payload_kind_that_cannot_be_told_is_a_failed_download(
         self, mocker: pytest_mock.MockerFixture
