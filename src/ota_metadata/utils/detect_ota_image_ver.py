@@ -21,14 +21,25 @@ INDEX_DOWNLOAD_TIMEOUT = 16
 INDEX_MAX_SIZE = 16 * 1024**2
 
 
-def check_if_ota_image_v1(base_url: str, *, downloader_pool: DownloaderPool) -> bool:
-    """Determine whether an OTA image host is OTA Image v1."""
+def check_if_ota_image_v1(
+    base_url: str, *, downloader_pool: DownloaderPool
+) -> bool | None:
+    """Whether an OTA image host is OTA Image v1; None when that could not be told.
+
+    The server's answer decides: the hint file is there (v1), or it is not (401, 403
+    or 404: a legacy image; cloudfront answers 403 for a path that does not exist).
+    Anything else (the link, a timeout, a 5xx, a 408 or 429) is retried, and once
+    the retries are spent the answer is None: the caller reports a failed download,
+    as for the image index, rather than taking an image server it could not reach
+    for one that hosts a legacy image.
+    """
     _downloader = downloader_pool.get_instance()
     try:
         _hint_file_url = f"{base_url.rstrip('/')}/{OTA_IMAGE_V1_HINT}"
         if _downloader._force_http:
             _hint_file_url = urlsplit(_hint_file_url)._replace(scheme="http").geturl()
 
+        _last = ""
         for _ in range(RETRY_TIMES):
             try:
                 resp = _downloader._session.get(
@@ -44,14 +55,18 @@ def check_if_ota_image_v1(base_url: str, *, downloader_pool: DownloaderPool) -> 
                     HTTPStatus.NOT_FOUND,
                 ]:
                     return False
-            except Exception:
-                pass
+                _last = f"HTTP {_status_code}"
+            except Exception as e:
+                _last = repr(e)
 
             time.sleep(RETRY_INTERVAL)
-        return False
+        logger.warning(
+            f"could not read {_hint_file_url} to tell the image's version ({_last})"
+        )
+        return None
     except Exception as e:
         logger.warning(f"unexpected failure during probing image version: {e}")
-        return False
+        return None
     finally:
         downloader_pool.release_instance()
 
