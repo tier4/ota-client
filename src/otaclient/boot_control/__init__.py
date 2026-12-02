@@ -18,6 +18,7 @@ from .protocol import (
     BootControllerProtocol,
     PartitionInstallerProtocol,
     PartitionInstallError,
+    PartitionInstallerVerdict,
     PartitionLayoutBootControllerProtocol,
 )
 from .selecter import detect_bootloader, get_boot_controller
@@ -28,6 +29,7 @@ __all__ = (
     "BootloaderType",
     "BootControllerProtocol",
     "PartitionInstallError",
+    "PartitionInstallerVerdict",
     "PartitionInstallerProtocol",
     "PartitionLayoutBootControllerProtocol",
 )

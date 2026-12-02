@@ -111,6 +111,7 @@ class OTAErrorCode(int, Enum):
     E_POSTUPDATE_FAILED = 543
     E_OVERLAY_APPLY_FAILED = 544
     E_OVERLAY_RESTORE_FAILED = 545
+    E_PARTITION_INSTALL_FAILED = 546
     # boot control
     E_BOOTCONTROL_STARTUP_ERR = 550
     E_BOOTCONTROL_PREUPDATE_FAILED = 551
@@ -122,6 +123,7 @@ class OTAErrorCode(int, Enum):
     E_BOOTCONTROL_SWITCH_BOOT_FAILED = 557
     E_BOOTCONTROL_PREROLLBACK_FAILED = 558
     E_BOOTCONTROL_POSTROLLBACK_FAILED = 559
+    E_BOOTCONTROL_SWITCH_BOOT_REVERTED = 560
 
     @property
     def category(self) -> FailureCategory:
@@ -466,6 +468,23 @@ class ApplyOTAUpdateFailed(OTAErrorUnrecoverable):
     )
 
 
+class PartitionInstallFailed(ApplyOTAUpdateFailed):
+    """The installer of a partition-based layout (the DPI) refused the payload or
+    failed the write itself, with its reason, before any reboot: its failure
+    handling has run (it arms the trial boot last, after everything that can fail;
+    on DriveOS it aborts and releases DRIVE Update's deployment), the ECU runs the
+    slot it ran before the update, and the next update writes the standby slot
+    again: recoverable. An installer that could not be run, overran its time or was
+    killed left what it was doing unknown: E542, as before."""
+
+    failure_type = FailureType.RECOVERABLE
+    failure_errcode: OTAErrorCode = OTAErrorCode.E_PARTITION_INSTALL_FAILED
+    failure_description: str = (
+        "failed to apply OTA update to standby slot, "
+        "the ECU keeps running the slot it ran before the update"
+    )
+
+
 class OTAClientStartupFailed(OTAErrorUnrecoverable):
     failure_errcode: OTAErrorCode = OTAErrorCode.E_OTACLIENT_STARTUP_FAILED
     failure_description: str = (
@@ -531,6 +550,21 @@ class BootControlFirmwareUpdateFailed(BootControlPostUpdateFailed):
 class BootControlSwitchBootFailed(BootControlPostUpdateFailed):
     failure_errcode: OTAErrorCode = OTAErrorCode.E_BOOTCONTROL_SWITCH_BOOT_FAILED
     failure_description: str = f"{_UNRECOVERABLE_DEFAULT_DESC}: boot_control failed to switch boot to standby slot"
+
+
+class BootControlSwitchBootReverted(BootControlSwitchBootFailed):
+    """The staged slot was not committed, the ECU is back on the slot it ran before
+    the update (the trial boot did not take, or was never reached), and the
+    installer's resume said so itself: recoverable, the next update writes the
+    standby slot again. A resume that could not be run or overran its time, or an
+    ECU still on the staged slot, is E557, as before."""
+
+    failure_type = FailureType.RECOVERABLE
+    failure_errcode: OTAErrorCode = OTAErrorCode.E_BOOTCONTROL_SWITCH_BOOT_REVERTED
+    failure_description: str = (
+        "boot_control failed to switch boot to standby slot, "
+        "the ECU is back on the slot it ran before the update"
+    )
 
 
 #

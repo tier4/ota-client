@@ -30,7 +30,7 @@ import pytest
 from otaclient import errors as ota_errors
 from otaclient._types import FailureType, OTAStatus, VersionDetail
 from otaclient.boot_control import _partition_image, get_boot_controller
-from otaclient.boot_control._dpi import DPIError, SlotLayout
+from otaclient.boot_control._dpi import DPIError, DPIVerdict, SlotLayout
 from otaclient.boot_control._partition_image import (
     OTA_STATUS_DNAME,
     PLATFORMS,
@@ -73,7 +73,7 @@ class FakeDPI:
         *,
         layout: SlotLayout | None = LAYOUT,
         resume_version: str | None = "2.9.0",
-        resume_error: str | None = None,
+        resume_error: str | Exception | None = None,
         version: str = "2.9.0",
         version_error: str | None = None,
         reboot_error: str | Exception | None = None,
@@ -110,8 +110,11 @@ class FakeDPI:
 
     def resume(self) -> str | None:
         self.calls.append("resume")
+        if isinstance(self._resume_error, Exception):
+            raise self._resume_error
         if self._resume_error is not None:
-            raise DPIError(self._resume_error)
+            # what the real DPI raises for its own non-zero exit
+            raise DPIVerdict(self._resume_error)
         return self._resume_version
 
     # the installer side, never called by the boot controller itself
@@ -437,6 +440,8 @@ class TestSwitchingBoot:
         assert _info is not None, "reported with its reason, not a bare FAILURE"
         assert _info[1].startswith("E557")
         assert "the health check did not pass" in _info[1]
+        # on the staged slot, not committed: the platform has yet to take it back
+        assert _info[0] == FailureType.UNRECOVERABLE
 
     def test_a_rolled_back_boot_still_lets_the_dpi_close_its_record(
         self, tmp_path: Path, this_boot
@@ -460,9 +465,30 @@ class TestSwitchingBoot:
         assert _dpi.calls == ["layout", "resume"]
         assert _ctrl.get_booted_ota_status() == OTAStatus.FAILURE
         _info = _ctrl.get_booted_failure_info()
-        assert _info is not None and _info[1].startswith("E557")
+        # back on the slot the update ran from, the DPI's record closed: the ECU
+        #   is where it was before the update and takes the next one
+        assert _info is not None and _info[1].startswith("E560")
+        assert _info[0] == FailureType.RECOVERABLE
         assert "fhs-fail.service" in _info[1]
         assert not staged_in_boot(tmp_path).exists()
+
+    def test_a_resume_that_overran_on_the_old_slot_stays_unrecoverable(
+        self, tmp_path: Path, this_boot
+    ):
+        """Back on the old slot, but the DPI's resume was ended, not concluded: what
+        it was doing (a release, a reset it asked for) is not known."""
+        _dir = status_dir(tmp_path, "rootfs_a")
+        _dir.mkdir(parents=True)
+        (_dir / "status").write_text(OTAStatus.FAILURE.name)
+        (_dir / "slot_in_use").write_text("rootfs_b")
+        an_update_was_staged_in(tmp_path, "boot-0")
+        _dpi = FakeDPI(resume_error=DPIError("the DPI did not finish resume within 1800s"))
+
+        _ctrl = make_controller(tmp_path, _dpi)
+
+        _info = _ctrl.get_booted_failure_info()
+        assert _info is not None and _info[1].startswith("E557")
+        assert _info[0] == FailureType.UNRECOVERABLE
 
     def test_a_restart_before_the_reboot_does_not_ask_the_dpi_to_conclude(
         self, tmp_path: Path, this_boot

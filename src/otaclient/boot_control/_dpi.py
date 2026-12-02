@@ -44,6 +44,7 @@ from typing import Protocol
 
 from otaclient.boot_control.protocol import (
     PartitionInstallerProtocol,
+    PartitionInstallerVerdict,
     PartitionInstallError,
 )
 from otaclient_common import _env as otaclient_env
@@ -114,6 +115,12 @@ _LOG_LEVELS = {
 
 class DPIError(PartitionInstallError):
     """The DPI refused, failed, or could not be run at all."""
+
+
+class DPIVerdict(DPIError, PartitionInstallerVerdict):
+    """The DPI ended the verb itself and failed it (a non-zero exit of its own, in
+    time): its failure handling has run. Not this when it could not be run, overran
+    its time or was ended by a signal."""
 
 
 def _split_log_line(line: str) -> tuple[str | None, str | None, str]:
@@ -358,7 +365,7 @@ class DPIClient:
 
         _result.output = "\n".join(_captured)
         if check and _result.returncode != 0:
-            raise DPIError(
+            raise (DPIVerdict if _result.returncode > 0 else DPIError)(
                 f"the DPI failed {args[0]} with exit {_result.returncode}"
                 + (f": {_result.reason}" if _result.reason else "")
             )
@@ -472,7 +479,8 @@ class DPIClient:
         """
         _res = self._run(["resume"], check=False, timeout=RESUME_TIMEOUT)
         if _res.returncode != 0:
-            raise DPIError(
+            # A signal is no verdict: what the DPI was doing when it ended is not known.
+            raise (DPIVerdict if _res.returncode > 0 else DPIError)(
                 _res.reason
                 or f"the DPI could not conclude the update (exit {_res.returncode})"
             )
