@@ -223,7 +223,7 @@ class TestInstall:
             "print('the delta applies to a9ec... which is not what /dev/sda3 holds', file=sys.stderr)\n"
             "sys.exit(1)",
         )
-        with pytest.raises(DPIError, match="exit 1: the delta applies") as _exc:
+        with pytest.raises(DPIError, match=r"exit 1\): the delta applies") as _exc:
             DPIClient(_dpi).install(
                 package=Path("p"), version="1", ecu_id="autoware", release_key="dev"
             )
@@ -319,7 +319,7 @@ class TestReboot:
             "sys.exit(1)",
         )
         with pytest.raises(
-            DPIError, match="failed reboot with exit 1: 3.0.0 is staged"
+            DPIError, match=r"^DPI reboot failed \(exit 1\): 3.0.0 is staged"
         ):
             DPIClient(_dpi).reboot()
 

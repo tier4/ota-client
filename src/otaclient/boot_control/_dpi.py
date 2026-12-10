@@ -366,7 +366,7 @@ class DPIClient:
         _result.output = "\n".join(_captured)
         if check and _result.returncode != 0:
             raise (DPIVerdict if _result.returncode > 0 else DPIError)(
-                f"the DPI failed {args[0]} with exit {_result.returncode}"
+                f"DPI {args[0]} failed (exit {_result.returncode})"
                 + (f": {_result.reason}" if _result.reason else "")
             )
         return _result

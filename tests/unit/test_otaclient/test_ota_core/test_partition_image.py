@@ -1102,13 +1102,28 @@ class TestDownloadAndApply:
         _updater = make_updater(
             tmp_path, FakeInstaller(install_error=PartitionInstallerVerdict("refused"))
         )
-        with pytest.raises(
-            ota_errors.PartitionInstallFailed, match="did not apply"
-        ) as e:
+        with pytest.raises(ota_errors.PartitionInstallFailed) as e:
             _updater.apply(version="2.9.0")
         assert isinstance(e.value, ota_errors.ApplyOTAUpdateFailed)
         assert e.value.failure_type == FailureType.RECOVERABLE
         assert e.value.get_failure_reason().startswith("E546: ")
+
+    def test_the_installer_reason_is_the_whole_failure_detail(self, tmp_path: Path):
+        """The detail is cut at MAX_FAILURE_DETAIL_LEN: nothing of ours goes before
+        the installer's sentence, so a reason that fits in it is reported whole."""
+        _reason = (
+            "DPI install failed (exit 1): staging pa-ad1-20261209051000-86d6d1a8a and "
+            "unpacking its dupkg takes 38906920960 bytes, but /opt/data/ota/dupkg "
+            "has 39933657088 free and 1073741824 must stay free; refusing"
+        )
+        assert len(_reason) <= ota_errors.MAX_FAILURE_DETAIL_LEN
+        _updater = make_updater(
+            tmp_path, FakeInstaller(install_error=PartitionInstallerVerdict(_reason))
+        )
+        with pytest.raises(ota_errors.PartitionInstallFailed) as e:
+            _updater.apply(version="2.9.0")
+        assert e.value.failure_detail == _reason
+        assert e.value.get_failure_reason().endswith(f"; detail: {_reason}")
 
     def test_an_installer_that_did_not_end_by_itself_stays_unrecoverable(
         self, tmp_path: Path
@@ -1122,7 +1137,9 @@ class TestDownloadAndApply:
                 )
             ),
         )
-        with pytest.raises(ota_errors.ApplyOTAUpdateFailed, match="did not apply") as e:
+        with pytest.raises(
+            ota_errors.ApplyOTAUpdateFailed, match="did not finish install"
+        ) as e:
             _updater.apply(version="2.9.0")
         assert not isinstance(e.value, ota_errors.PartitionInstallFailed)
         assert e.value.failure_type == FailureType.UNRECOVERABLE
@@ -1442,7 +1459,7 @@ class TestExecute:
             ),
         )
 
-        with pytest.raises(ota_errors.PartitionInstallFailed, match="did not apply"):
+        with pytest.raises(ota_errors.PartitionInstallFailed, match="refused"):
             _updater.execute()
 
         _boot_controller: FakeBootController = _updater._boot_controller  # type: ignore[assignment]

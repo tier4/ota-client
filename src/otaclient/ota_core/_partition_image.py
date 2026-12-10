@@ -530,7 +530,12 @@ class PartitionImageUpdater:
         self, *, version: str, on_progress: Callable[[int], None] | None = None
     ) -> None:
         """Hand the unpacked image to the installer, which writes it and arms the
-        trial boot."""
+        trial boot.
+
+        A failure's detail is the installer's own sentence and nothing more: the
+        failure description already says the update was not applied, and the detail
+        is cut at `MAX_FAILURE_DETAIL_LEN`, so whatever goes before it costs its end.
+        """
         try:
             self._installer.install(
                 package=self.image_dir,
@@ -548,12 +553,12 @@ class PartitionImageUpdater:
             #   failure has run, the ECU runs the slot it ran, and the next update
             #   writes the standby slot again.
             raise ota_errors.PartitionInstallFailed(
-                f"the installer did not apply the payload: {e!r}", module=__name__
+                str(e) or repr(e), module=__name__
             ) from e
         except PartitionInstallError as e:
             # Not run, overran its time or killed: what it left is not known.
             raise ota_errors.ApplyOTAUpdateFailed(
-                f"the installer did not apply the payload: {e!r}", module=__name__
+                str(e) or repr(e), module=__name__
             ) from e
 
 
