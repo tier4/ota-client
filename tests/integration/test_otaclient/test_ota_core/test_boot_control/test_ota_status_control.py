@@ -444,6 +444,25 @@ class TestOTAStatusFilesControl:
         assert loaded.release_id == "rid_001"
         assert loaded.image_id == "img_001"
 
+    def test_remove_standby_version_detail(self):
+        """The standby's version detail goes, the current slot's stays."""
+        _detail = VersionDetail(release_name="r", release_id="rid", image_id="img")
+        status_control = self._make_status_control()
+        status_control.post_update_standby(version="v", version_detail=_detail)
+        _current_detail = (
+            self.slot_a_ota_status_dir / otaclient_cfg.OTA_VERSION_DETAIL_FNAME
+        )
+        write_str_to_file_atomic(_current_detail, '{"image_id": "current"}')
+
+        status_control.remove_standby_version_detail()
+
+        assert status_control.load_standby_slot_version_detail() is None
+        assert status_control.load_active_slot_version_detail() == VersionDetail(
+            image_id="current"
+        )
+        # nothing to remove is not an error
+        status_control.remove_standby_version_detail()
+
     def test_post_update_without_version_detail(self):
         """Test that post_update_standby without version_detail does not create the file."""
         status_control = self._make_status_control()

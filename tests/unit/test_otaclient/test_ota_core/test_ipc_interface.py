@@ -28,6 +28,7 @@ from otaclient import ota_core
 from otaclient._status_monitor import (
     OTAClientStatusCollector,
     OTAStatusChangeReport,
+    SetStandbyImageIdReport,
     StatusReport,
 )
 from otaclient._types import (
@@ -597,6 +598,60 @@ class TestOTAClient:
                 failure_reason="E504: stalled",
             )
         ]
+
+    @pytest.mark.parametrize(
+        "layout, expected",
+        [
+            pytest.param("partition", ["image-b"], id="partition"),
+            pytest.param("partition-unknown", [""], id="partition-unknown"),
+            pytest.param("partition-unreadable", [], id="partition-unreadable"),
+            pytest.param("file", [], id="file"),
+        ],
+    )
+    def test_the_standby_image_is_reported_on_startup(
+        self, layout: str, expected: list[str], mocker: pytest_mock.MockerFixture
+    ):
+        """On a partition-based layout only, where the standby slot holds one whole
+        image; one that cannot be read does not stop otaclient from starting."""
+
+        class _PartitionLayoutBootController(
+            BootControllerProtocol, PartitionLayoutBootControllerProtocol, Protocol
+        ): ...
+
+        _boot_controller = mocker.MagicMock(
+            spec=BootControllerProtocol
+            if layout == "file"
+            else _PartitionLayoutBootController
+        )
+        _boot_controller.load_version.return_value = self.CURRENT_FIRMWARE_VERSION
+        _boot_controller.load_version_detail.return_value = None
+        _boot_controller.get_booted_ota_status.return_value = OTAStatus.SUCCESS
+        _boot_controller.get_booted_failure_info.return_value = None
+        if layout == "partition":
+            _boot_controller.load_standby_image_id.return_value = "image-b"
+        elif layout == "partition-unknown":
+            _boot_controller.load_standby_image_id.return_value = ""
+        elif layout == "partition-unreadable":
+            _boot_controller.load_standby_image_id.side_effect = PermissionError()
+        mocker.patch(
+            f"{OTA_CORE_MAIN_MODULE}.get_boot_controller",
+            return_value=lambda: _boot_controller,
+        )
+        _queue: Queue[StatusReport] = Queue()
+
+        _ota_client = OTAClient(
+            ecu_status_flags=mocker.MagicMock(),
+            status_report_queue=_queue,
+            client_update_control_flags=mocker.MagicMock(),
+            shm_metrics_reader=mocker.MagicMock(),
+        )
+
+        assert _ota_client.started
+        assert [
+            _r.payload.standby_image_id
+            for _r in [_queue.get_nowait() for _ in range(_queue.qsize())]
+            if isinstance(_r.payload, SetStandbyImageIdReport)
+        ] == expected
 
     def _make_ota_client_booted_with(
         self,

@@ -45,6 +45,7 @@ from otaclient._status_monitor import (
     OTAClientStatusCollector,
     OTAStatusChangeReport,
     SetOTAClientMetaReport,
+    SetStandbyImageIdReport,
     StatusReport,
 )
 from otaclient._types import (
@@ -252,6 +253,7 @@ class OTAClient:
                 self.boot_controller, base_committed=self._base_committed
             )
         self._reload_and_report_current_version()
+        self._report_standby_image_id()
         # NOTE: restore the failure info of the previous failed OTA, as otaclient
         #       might be restarted or the ECU might be rebooted after the OTA failure.
         _failure_type, _failure_reason = FailureType.NO_FAILURE, ""
@@ -399,6 +401,23 @@ class OTAClient:
                     version_detail=self.current_version_detail,
                 ),
             )
+        )
+
+    def _report_standby_image_id(self) -> None:
+        """Report the image the standby slot holds, the base an image delta is
+        applied on: on a partition-based layout only, where the standby slot holds
+        one whole image and otaclient records which. On the other layouts the
+        standby slot is rebuilt file by file, and nothing is reported."""
+        if not isinstance(self.boot_controller, PartitionLayoutBootControllerProtocol):
+            return
+        try:
+            _image_id = self.boot_controller.load_standby_image_id()
+        except Exception as e:  # never let it stop otaclient from starting
+            logger.warning(f"failed to load the standby slot's image ID: {e!r}")
+            return
+        logger.info(f"the standby slot holds image {_image_id or '(unknown)'}")
+        self._status_report_queue.put_nowait(
+            StatusReport(payload=SetStandbyImageIdReport(standby_image_id=_image_id))
         )
 
     def _on_overlay_applied(self, request: UpdateRequestV2, *, session_id: str) -> None:

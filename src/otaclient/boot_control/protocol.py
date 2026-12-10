@@ -214,6 +214,16 @@ class PartitionLayoutBootControllerProtocol(Protocol):
             anything else under that subdirectory at the start of an update.
         """
 
+    @abstractmethod
+    def load_standby_image_id(self) -> str:
+        """The image ID of what the standby slot holds, the base an image delta is
+        applied on; "" when it is not known.
+
+        The standby slot of this layout holds one whole image, written by the
+            installer, so its image ID tells what bytes a delta would be applied
+            to. pre_update forgets it before the installer writes the slot.
+        """
+
 
 @runtime_checkable
 class OverlayBootControllerProtocol(Protocol):

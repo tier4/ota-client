@@ -28,11 +28,57 @@ from otaclient._status_monitor import (
     OTAStatusChangeReport,
     OTAUpdatePhaseChangeReport,
     SetOTAClientMetaReport,
+    SetStandbyImageIdReport,
     SetUpdateMetaReport,
     StatusReport,
     UpdateProgressReport,
 )
 from otaclient._types import FailureType, OTAStatus, UpdatePhase
+
+
+class TestStandbyImageId:
+    """Reported at startup, cleared in the middle of an update, and otherwise kept
+    whatever the session does."""
+
+    SESSION_ID = "session-1"
+
+    @pytest.fixture
+    def collector(self, mocker) -> OTAClientStatusCollector:
+        return OTAClientStatusCollector(
+            Queue(), mocker.MagicMock(), max_traceback_size=1024
+        )
+
+    def test_it_outlives_the_sessions_and_is_cleared_in_one(
+        self, collector: OTAClientStatusCollector
+    ):
+        assert collector.load_report(
+            StatusReport(payload=SetStandbyImageIdReport(standby_image_id="image-b"))
+        )
+        assert collector.load_report(
+            StatusReport(
+                payload=OTAStatusChangeReport(new_ota_status=OTAStatus.UPDATING),
+                session_id=self.SESSION_ID,
+            )
+        )
+        assert (_status := collector.otaclient_status)
+        assert _status.standby_image_id == "image-b", "an update starts with it"
+
+        assert collector.load_report(
+            StatusReport(payload=SetStandbyImageIdReport(), session_id=self.SESSION_ID)
+        )
+        assert _status.standby_image_id == ""
+
+        assert collector.load_report(
+            StatusReport(
+                payload=OTAStatusChangeReport(
+                    new_ota_status=OTAStatus.FAILURE,
+                    failure_type=FailureType.RECOVERABLE,
+                    failure_reason="E546: the installer did not apply the payload",
+                ),
+                session_id=self.SESSION_ID,
+            )
+        )
+        assert _status.standby_image_id == "", "a failure does not bring it back"
 
 
 class TestStatusMonitor:

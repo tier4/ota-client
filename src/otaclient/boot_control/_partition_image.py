@@ -397,6 +397,34 @@ class PartitionImageBootController:
     def load_standby_slot_version(self) -> str:
         return self._ota_status_control.load_standby_slot_version()
 
+    def load_standby_image_id(self) -> str:
+        """The image ID of what the standby slot holds, from the record otaclient
+        made when it wrote the slot: the base an image delta is applied on. The
+        standby slot is not mounted here, so there is no version file to read
+        instead.
+
+        "" when the slot has no record of an image ID, and when its record is of a
+        write that did not finish: pre_update records the standby's version as not
+        defined before the DPI writes the slot, and only post_update, after the
+        write, records a version again. The version tells this, not the version
+        detail alone: an otaclient older than this report left the detail of the
+        image a write overwrote in place.
+        """
+        _detail = self._ota_status_control.load_standby_slot_version_detail()
+        if _detail is None or not _detail.image_id:
+            return ""
+        if (
+            self._ota_status_control.load_standby_slot_version()
+            == cfg.DEFAULT_VERSION_STR
+        ):
+            logger.info(
+                f"{self._layout.standby_slot} records image {_detail.image_id}, but "
+                "a write of that slot started since and did not finish: its image "
+                "is not known"
+            )
+            return ""
+        return _detail.image_id
+
     def get_booted_ota_status(self) -> OTAStatus:
         return self._ota_status_control.booted_ota_status
 
@@ -500,13 +528,16 @@ class PartitionImageBootController:
         write, because the DPI arms the trial boot as part of writing: an abort or a
         power cut after that must still find the staged slot recorded as the one
         being updated, so that its trial boot is concluded instead of booting as
-        nothing in particular.
+        nothing in particular. The standby's version detail goes with it: the image
+        it names is no base for a delta once the write has started, and post_update
+        records the image that replaced it.
         """
         del standby_as_ref, erase_standby  # nothing on this layout is built in place
         try:
             logger.info(f"{self.bootloader_type}: pre-update setup...")
             self._remember_the_staging_boot()
             self._ota_status_control.pre_update_current()
+            self._ota_status_control.remove_standby_version_detail()
             self._ota_status_control.post_update_standby(
                 version=cfg.DEFAULT_VERSION_STR
             )

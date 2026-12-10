@@ -319,6 +319,11 @@ class OTAStatusFilesControl:
         # cleanup the failure info left by previous OTA on the standby slot
         remove_file(self.standby_ota_status_dir / cfg.OTA_FAILURE_INFO_FNAME)
 
+    def remove_standby_version_detail(self) -> None:
+        """Drop the standby slot's version detail: the slot is about to be written,
+        and the image the detail names does not survive the write."""
+        remove_file(self.standby_ota_status_dir / cfg.OTA_VERSION_DETAIL_FNAME)
+
     def pre_rollback_current(self):
         self._store_current_status(OTAStatus.FAILURE)
 
