@@ -612,7 +612,8 @@ class OTAUpdaterForOverlay(OTAUpdateInitializer):
                 _restored = self._store.roll_back(cause=e)
                 _restored = self._restore_version(_version_before) and _restored
                 raise self._apply_failed(
-                    f"the release could not be recorded: {e!r}", restored=_restored
+                    f"the release could not be recorded: {ota_errors.describe_exc(e)}",
+                    restored=_restored,
                 ) from e
             self._store.commit()
             return _reboot
@@ -626,7 +627,8 @@ class OTAUpdaterForOverlay(OTAUpdateInitializer):
                 e
                 if isinstance(e, ota_errors.OTAError)
                 else ota_errors.OverlayApplyFailed(
-                    f"unspecific error, nothing changed: {e!r}", module=__name__
+                    f"unexpected error, nothing changed: {ota_errors.describe_exc(e)}",
+                    module=__name__,
                 )
             )
             self._store.record_event(

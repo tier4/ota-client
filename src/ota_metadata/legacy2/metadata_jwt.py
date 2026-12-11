@@ -54,7 +54,7 @@ from ota_metadata.errors import (
     NoCAStoreAvailable,
     SignCertInvalid,
 )
-from ota_metadata.utils.cert_store import CAChainStore
+from ota_metadata.utils.cert_store import CAChainStore, why_cert_is_not_trusted
 from otaclient_common._typing import StrEnum
 
 logger = logging.getLogger(__name__)
@@ -128,24 +128,28 @@ class MetadataJWTParser:
             Raise MetadataJWTVerificationFailed on verification failed.
         """
         if not self.ca_chains_store:
-            _err_msg = "CA chains store is empty!!! immediately fail the verification"
+            _err_msg = "no CA certificate is installed on this ECU"
             logger.error(_err_msg)
             raise NoCAStoreAvailable(_err_msg)
 
+        # NOTE: the cert itself goes to the log only, the reason of a failure is to
+        #       be read: it names what is wrong with the cert.
         try:
             cert_to_verify = load_pem_x509_certificate(metadata_cert)
         except Exception as e:
-            _err_msg = f"invalid certificate {metadata_cert}: {e!r}"
-            logger.exception(_err_msg)
-            raise SignCertInvalid(_err_msg) from e
+            logger.exception(f"invalid certificate {metadata_cert}: {e!r}")
+            raise SignCertInvalid(
+                f"the sign certificate of the OTA image cannot be read: {e}"
+            ) from e
 
         hit_cachain = self.ca_chains_store.verify(cert_to_verify)
         if hit_cachain:
             return
 
-        _err_msg = f"metadata sign certificate {metadata_cert} could not be verified"
-        logger.error(_err_msg)
-        raise SignCertInvalid(_err_msg)
+        logger.error(f"metadata sign certificate {metadata_cert} could not be verified")
+        raise SignCertInvalid(
+            why_cert_is_not_trusted(cert_to_verify, trusted=self.ca_chains_store)
+        )
 
     def verify_metadata_signature(self, metadata_cert: bytes):
         """Verify metadata against sign certificate.

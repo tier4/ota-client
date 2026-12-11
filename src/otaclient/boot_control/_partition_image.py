@@ -199,11 +199,11 @@ class PartitionImageBootController:
         except Exception as e:
             _layout = getattr(self, "_layout", None)
             _err_msg = (
-                "partition-image boot control failed to start (platform "
+                f"{ota_errors.describe_exc(e)} (platform "
                 f"{_layout.platform if _layout else 'unknown'}, state under "
-                f"{getattr(self, '_status_root', 'an undecided directory')}): {e!r}"
+                f"{getattr(self, '_status_root', 'an undecided directory')})"
             )
-            logger.error(_err_msg)
+            logger.error(f"partition-image boot control failed to start: {_err_msg}")
             raise ota_errors.BootControlStartupFailed(_err_msg, module=__name__) from e
 
     # ------ where the state is kept ------ #
@@ -316,7 +316,7 @@ class PartitionImageBootController:
             else ota_errors.BootControlSwitchBootFailed
         )
         _err = _err_cls(
-            f"the DPI did not commit the trial boot: {self._not_committed}",
+            f"the trial boot was not committed: {self._not_committed}",
             module=__name__,
         )
         try:
@@ -542,10 +542,9 @@ class PartitionImageBootController:
                 version=cfg.DEFAULT_VERSION_STR
             )
         except Exception as e:
-            _err_msg = f"failed on pre_update: {e!r}"
-            logger.error(_err_msg)
+            logger.error(f"failed on pre_update: {e!r}")
             raise ota_errors.BootControlPreUpdateFailed(
-                _err_msg, module=__name__
+                ota_errors.describe_exc(e), module=__name__
             ) from e
 
     def post_update(
@@ -573,10 +572,9 @@ class PartitionImageBootController:
             )
             logger.info("post update finished, wait for reboot...")
         except Exception as e:
-            _err_msg = f"failed on post_update: {e!r}"
-            logger.error(_err_msg)
+            logger.error(f"failed on post_update: {e!r}")
             raise ota_errors.BootControlPostUpdateFailed(
-                _err_msg, module=__name__
+                ota_errors.describe_exc(e), module=__name__
             ) from e
 
     def finalizing_update(self, *, chroot: str | None = None) -> NoReturn:
@@ -635,7 +633,8 @@ class PartitionImageBootController:
         the contract, and the reason is in the log either way.
         """
         _err = ota_errors.BootControlSwitchBootFailed(
-            f"the reboot into the staged slot did not happen: {str(error) or repr(error)}",
+            "the reboot into the updated slot did not happen: "
+            f"{ota_errors.describe_exc(error)}",
             module=__name__,
         )
         try:

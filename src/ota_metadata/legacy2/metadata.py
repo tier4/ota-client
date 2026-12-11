@@ -94,7 +94,7 @@ class OTAMetadata:
         ca_chains_store: CAChainStore,
     ) -> None:
         if not ca_chains_store:
-            _err_msg = "CA chains store is empty!!! immediately fail the verification"
+            _err_msg = "no CA certificate is installed on this ECU"
             logger.error(_err_msg)
             raise NoCAStoreAvailable(_err_msg)
 

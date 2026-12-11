@@ -201,7 +201,10 @@ class SlotLayout:
                 platform=_parsed["platform"],
             )
         except (ValueError, KeyError, TypeError) as e:
-            raise DPIError(f"the DPI reported a layout we cannot read: {e!r}") from e
+            raise DPIError(
+                "the DPI reported a layout otaclient cannot read: "
+                f"{type(e).__name__}: {e}"
+            ) from e
         if not isinstance(_layout.standby_dev, str) or not os.path.isabs(
             _layout.standby_dev
         ):
@@ -282,7 +285,9 @@ class DPIClient:
                 env=dict(_DPI_ENV),
             )
         except OSError as e:
-            raise DPIError(f"cannot run the DPI at {self.executable}: {e!r}") from e
+            raise DPIError(
+                f"cannot run the DPI at {self.executable}: {e.strerror or e}"
+            ) from e
 
         _result = DPIResult(returncode=-1)
         _captured: list[str] = []
@@ -365,11 +370,29 @@ class DPIClient:
 
         _result.output = "\n".join(_captured)
         if check and _result.returncode != 0:
-            raise (DPIVerdict if _result.returncode > 0 else DPIError)(
-                f"the DPI failed {args[0]} with exit {_result.returncode}"
-                + (f": {_result.reason}" if _result.reason else "")
-            )
+            raise self._failed(args[0], _result)
         return _result
+
+    @staticmethod
+    def _failed(verb: str, result: DPIResult) -> DPIError:
+        """The error of a verb the DPI did not exit 0 from.
+
+        The DPI's own reason is the whole message of its verdict: it is what the
+        operator reads as the cause of the failure, so nothing is put in front of
+        it. Which verb, and the exit code, go to the log.
+        """
+        _rc = result.returncode
+        logger.error(f"the DPI failed {verb} with exit {_rc}: {result.reason!r}")
+        if _rc > 0:
+            return DPIVerdict(
+                result.reason
+                or f"the DPI failed {verb} with exit {_rc} and gave no reason"
+            )
+        # A signal is no verdict: its last words are not why it ended.
+        return DPIError(
+            f"the DPI was ended by signal {-_rc} during {verb}"
+            + (f", its last message: {result.reason}" if result.reason else "")
+        )
 
     # ------ the verbs ------ #
 
@@ -410,7 +433,10 @@ class DPIClient:
         try:
             return str(json.loads(_res.output)["digest"])
         except (ValueError, KeyError, TypeError) as e:
-            raise DPIError(f"the DPI reported a digest we cannot read: {e!r}") from e
+            raise DPIError(
+                "the DPI reported a digest otaclient cannot read: "
+                f"{type(e).__name__}: {e}"
+            ) from e
 
     def install(
         self,

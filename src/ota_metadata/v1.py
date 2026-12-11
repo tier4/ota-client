@@ -50,7 +50,7 @@ from ota_image_libs.v1.partition_image.schema import PartitionImageManifest
 from ota_image_libs.v1.resource_table import RESOURCE_TABLE_FNAME
 from ota_image_libs.v1.resource_table.db import ResourceTableDBHelper
 
-from ota_metadata.utils.cert_store import CAStoreMap
+from ota_metadata.utils.cert_store import CAStoreMap, why_cert_is_not_trusted
 from otaclient_common.common import urljoin_ensure_base
 from otaclient_common.download_info import DownloadInfo
 
@@ -71,8 +71,8 @@ def _get_arch() -> Literal["x86_64", "arm64"] | None:
         return "arm64"
 
 
-# How many other ECUs a missing-payload message names: the failure_reason keeps
-#   only the first 256 chars of its detail.
+# How many other ECUs a missing-payload message names: the failure_reason is kept
+#   short, a cause that does not fit it is shortened.
 _OTHER_ECUS_IN_MESSAGE = 6
 
 
@@ -93,7 +93,7 @@ def no_payload_message(image_index: ImageIndex, image_id: ImageIdentifier) -> st
     """
     _ecu_id = image_id.ecu_id
     _key = getattr(image_id.release_key, "value", image_id.release_key)
-    _msg = f"the OTA image has no payload for ECU {_ecu_id!r} with release key {_key!r}"
+    _msg = f"no payload for ECU {_ecu_id!r} with release key {_key!r}"
 
     _this_ecu: set[str] = set()
     _other_ecus: set[str] = set()
@@ -108,14 +108,14 @@ def no_payload_message(image_index: ImageIndex, image_id: ImageIdentifier) -> st
             _other_ecus.add(_id.ecu_id)
 
     if _this_ecu:
-        return f"{_msg}; it has this ECU's payload for release key {', '.join(sorted(_this_ecu))}"
+        return f"{_msg}; the image has this ECU's payload for release key {', '.join(sorted(_this_ecu))}"
     if _other_ecus:
         _names = sorted(_other_ecus)
         _listed = ", ".join(_names[:_OTHER_ECUS_IN_MESSAGE])
         if len(_names) > _OTHER_ECUS_IN_MESSAGE:
             _listed += f" and {len(_names) - _OTHER_ECUS_IN_MESSAGE} more"
-        return f"{_msg}; it has payloads for ECU {_listed}"
-    return f"{_msg}; it has no ECU payload"
+        return f"{_msg}; the image has payloads for ECU {_listed}"
+    return f"{_msg}; the image has no ECU payload"
 
 
 class OTAImageHelper:
@@ -198,8 +198,7 @@ class OTAImageHelper:
         )
         if _trusted_ca_store is None:
             raise SignCertInvalid(
-                "index.jwt sign cert is not issued by any of the trusted CAs: "
-                f"{list(self._ca_store)}"
+                why_cert_is_not_trusted(_sign_cert_chain.ee, trusted=self._ca_store)
             )
 
         logger.info("verify index.json against index.jwt ...")
