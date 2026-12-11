@@ -55,6 +55,7 @@ def convert_to_apiv2_status(_in: OTAClientStatus) -> api_types.StatusResponseEcu
         failure_type=_in.failure_type or api_types.FailureType.NO_FAILURE,
         failure_reason=_in.failure_reason or "",
         ota_status=api_types.StatusOta[_in.ota_status],
+        standby_image_id=_in.standby_image_id,
     )
 
     if _in.version_detail is not None:

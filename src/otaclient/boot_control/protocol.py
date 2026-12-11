@@ -71,6 +71,16 @@ class BootControllerProtocol(Protocol):
         """Read the version info from the standby slot."""
 
     @abstractmethod
+    def load_standby_image_id(self) -> str:
+        """The image ID of what the standby slot holds, as otaclient recorded it when
+        it last wrote a slot, without mounting the standby slot; "" when it is not
+        known.
+
+        On a partition-based layout this is the base an image delta is applied on.
+            pre_update forgets it before the standby slot is written.
+        """
+
+    @abstractmethod
     def on_operation_failure(self) -> None:
         """Cleanup by boot_control implementation when OTA failed."""
 

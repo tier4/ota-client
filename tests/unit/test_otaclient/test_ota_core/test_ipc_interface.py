@@ -28,6 +28,7 @@ from otaclient import ota_core
 from otaclient._status_monitor import (
     OTAClientStatusCollector,
     OTAStatusChangeReport,
+    SetStandbyImageIdReport,
     StatusReport,
 )
 from otaclient._types import (
@@ -597,6 +598,51 @@ class TestOTAClient:
                 failure_reason="E504: stalled",
             )
         ]
+
+    @pytest.mark.parametrize(
+        "recorded, expected",
+        [
+            pytest.param("image-b", ["image-b"], id="recorded"),
+            pytest.param("", [""], id="unknown"),
+            pytest.param(PermissionError(), [], id="unreadable"),
+        ],
+    )
+    def test_the_standby_image_is_reported_on_startup(
+        self,
+        recorded: str | Exception,
+        expected: list[str],
+        mocker: pytest_mock.MockerFixture,
+    ):
+        """On every layout; one that cannot be read does not stop otaclient from
+        starting."""
+        _boot_controller = mocker.MagicMock(spec=BootControllerProtocol)
+        _boot_controller.load_version.return_value = self.CURRENT_FIRMWARE_VERSION
+        _boot_controller.load_version_detail.return_value = None
+        _boot_controller.get_booted_ota_status.return_value = OTAStatus.SUCCESS
+        _boot_controller.get_booted_failure_info.return_value = None
+        if isinstance(recorded, Exception):
+            _boot_controller.load_standby_image_id.side_effect = recorded
+        else:
+            _boot_controller.load_standby_image_id.return_value = recorded
+        mocker.patch(
+            f"{OTA_CORE_MAIN_MODULE}.get_boot_controller",
+            return_value=lambda: _boot_controller,
+        )
+        _queue: Queue[StatusReport] = Queue()
+
+        _ota_client = OTAClient(
+            ecu_status_flags=mocker.MagicMock(),
+            status_report_queue=_queue,
+            client_update_control_flags=mocker.MagicMock(),
+            shm_metrics_reader=mocker.MagicMock(),
+        )
+
+        assert _ota_client.started
+        assert [
+            _r.payload.standby_image_id
+            for _r in [_queue.get_nowait() for _ in range(_queue.qsize())]
+            if isinstance(_r.payload, SetStandbyImageIdReport)
+        ] == expected
 
     def _make_ota_client_booted_with(
         self,

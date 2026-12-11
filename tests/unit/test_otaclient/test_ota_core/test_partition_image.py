@@ -75,6 +75,7 @@ from ota_metadata.utils.cert_store import CAStoreMap
 from otaclient import errors as ota_errors
 from otaclient._status_monitor import (
     OTAUpdatePhaseChangeReport,
+    SetStandbyImageIdReport,
     SetUpdateMetaReport,
     UpdateProgressReport,
 )
@@ -1499,6 +1500,59 @@ class TestExecute:
 
         assert _installer.installed is None
 
+    @pytest.mark.parametrize("pre_update_fails", [False, True])
+    def test_the_standby_image_stops_being_reported_before_the_slot_is_written(
+        self,
+        tmp_path: Path,
+        pool,
+        server,
+        index_verified_from,
+        no_wait_before_reboot,
+        pre_update_fails: bool,
+    ):
+        """Whatever comes of the write, the image the standby slot held is no base
+        for a delta from then on: it stops being reported before pre_update drops
+        its record."""
+        _served, _ = serve_an_image(tmp_path / "served", config(rootfs(), boot()))
+        server(_served)
+        index_verified_from(_served)
+        _boot_controller = FakeBootController(
+            fail_pre_update=OSError("no status dir") if pre_update_fails else None
+        )
+        _updater = make_full_updater(
+            tmp_path, pool=pool, boot_controller=_boot_controller
+        )
+        _queue = _updater._status_report_queue
+        _cleared_by_then: list[bool] = []
+        _pre_update = _boot_controller.pre_update
+
+        def _pre_update_after_a_look(**kwargs) -> None:
+            _cleared_by_then.append(
+                any(
+                    isinstance(_r.payload, SetStandbyImageIdReport)
+                    for _r in list(_queue.queue)
+                )
+            )
+            _pre_update(**kwargs)
+
+        _boot_controller.pre_update = _pre_update_after_a_look  # type: ignore[method-assign]
+
+        if pre_update_fails:
+            with pytest.raises(ota_errors.PreUpdateFailed):
+                _updater.execute()
+        else:
+            _updater.execute()
+
+        assert _cleared_by_then == [True]
+        _cleared = [
+            _r
+            for _r in [_queue.get_nowait() for _ in range(_queue.qsize())]
+            if isinstance(_r.payload, SetStandbyImageIdReport)
+        ]
+        assert [(_r.payload.standby_image_id, _r.session_id) for _r in _cleared] == [
+            ("", "test")
+        ]
+
     def test_an_error_while_an_abort_is_in_progress_is_the_abort(
         self, tmp_path: Path, pool, server, index_verified_from
     ):
@@ -1567,6 +1621,9 @@ class TestExecute:
         assert sorted(p.name for p in _staged_blobs.iterdir()) == sorted(
             [_manifest, _config_digest]
         ), "the manifest and the config, not the data image"
+        assert not [
+            _r for _r in reports(_updater) if isinstance(_r, SetStandbyImageIdReport)
+        ], "the standby slot was not touched: what it holds is still reported"
 
     @pytest.mark.parametrize("version", ["/", "../..", "", "a/b", "."])
     def test_the_requested_version_names_a_directory_and_nothing_else(

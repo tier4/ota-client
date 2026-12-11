@@ -32,6 +32,7 @@ from ota_metadata.utils.cert_store import CAChainStore, CAStoreMap
 from otaclient import errors as ota_errors
 from otaclient._status_monitor import (
     OTAUpdatePhaseChangeReport,
+    SetStandbyImageIdReport,
     SetUpdateMetaReport,
     StatusReport,
 )
@@ -136,6 +137,11 @@ class OTAUpdaterBase(OTAUpdateInitializer):
         )
         self._metrics.use_inplace_mode = use_inplace_mode
 
+        # the standby slot is written from here on: what it held stops being
+        # reported before pre_update drops its record
+        self._status_report_queue.put_nowait(
+            StatusReport(payload=SetStandbyImageIdReport(), session_id=self.session_id)
+        )
         self._boot_controller.pre_update(
             # NOTE: this option is deprecated and not used by boot controller
             # NOTE(20250822): no matter we use inplace mode or not, always mount the active slot also.

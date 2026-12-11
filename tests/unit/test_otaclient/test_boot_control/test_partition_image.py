@@ -970,6 +970,98 @@ class TestTheVersionDetailReported:
         )
 
 
+class TestTheStandbyImageId:
+    """The image the standby slot holds, the base an image delta is applied on: from
+    the record otaclient made when it wrote the slot, and only while that record is
+    still about what the slot holds."""
+
+    @staticmethod
+    def record(
+        state_dir: Path, slot: str, *, version: str, image_id: str | None = None
+    ) -> None:
+        _dir = status_dir(state_dir, slot)
+        _dir.mkdir(parents=True, exist_ok=True)
+        (_dir / "version").write_text(version)
+        if image_id is not None:
+            (_dir / "version_detail").write_text(
+                f'{{"release_name": "{version}", "release_id": "rid", '
+                f'"image_id": "{image_id}"}}'
+            )
+
+    def test_the_image_otaclient_wrote_into_the_standby_slot(self, tmp_path: Path):
+        self.record(tmp_path, "rootfs_b", version="2.9.0", image_id="image-b")
+        _ctrl = make_controller(tmp_path)
+
+        assert _ctrl.load_standby_image_id() == "image-b"
+
+    def test_a_standby_slot_with_no_record_is_unknown(self, tmp_path: Path):
+        """A device as the factory installer left it."""
+        assert make_controller(tmp_path).load_standby_image_id() == ""
+
+    def test_a_version_recorded_alone_is_unknown(self, tmp_path: Path):
+        """An update whose request named no release."""
+        self.record(tmp_path, "rootfs_b", version="2.9.0")
+        _ctrl = make_controller(tmp_path)
+
+        assert _ctrl.load_standby_image_id() == ""
+
+    def test_the_record_of_a_write_that_did_not_finish_is_unknown(self, tmp_path: Path):
+        """An older otaclient started writing the slot and left the version detail
+        of the image it overwrote: the version it recorded as not defined says so."""
+        self.record(tmp_path, "rootfs_b", version="", image_id="overwritten")
+        _ctrl = make_controller(tmp_path)
+
+        assert _ctrl.load_standby_image_id() == ""
+
+    def test_it_is_forgotten_before_the_dpi_writes_the_slot(
+        self, tmp_path: Path, this_boot
+    ):
+        self.record(tmp_path, "rootfs_a", version="2.9.0", image_id="image-a")
+        self.record(tmp_path, "rootfs_b", version="2.8.0", image_id="image-b")
+        _ctrl = make_controller(tmp_path)
+
+        _ctrl.pre_update(standby_as_ref=False, erase_standby=True)
+
+        assert not (status_dir(tmp_path, "rootfs_b") / "version_detail").exists()
+        assert _ctrl.load_standby_image_id() == ""
+        # the record of the slot the update runs from stays
+        assert (status_dir(tmp_path, "rootfs_a") / "version_detail").exists()
+
+    def test_after_a_round_it_is_the_image_the_ecu_ran_before(
+        self, tmp_path: Path, this_boot
+    ):
+        """Written, recorded, rebooted into: the slot the update ran from is the
+        standby now, and holds the image the ECU ran before the update."""
+        self.record(tmp_path, "rootfs_a", version="2.9.0", image_id="image-a")
+        self.record(tmp_path, "rootfs_b", version="2.8.0", image_id="image-b")
+        _ctrl = make_controller(tmp_path)
+        _ctrl.pre_update(standby_as_ref=False, erase_standby=True)
+        _ctrl.post_update(
+            "3.0.0",
+            version_detail=VersionDetail(
+                release_name="3.0.0", release_id="rid-3", image_id="image-c"
+            ),
+        )
+        assert _ctrl.load_standby_image_id() == "image-c", "what the write left there"
+
+        this_boot("boot-2")  # rebooted into the staged slot
+        _after = make_controller(
+            tmp_path,
+            FakeDPI(
+                layout=SlotLayout(
+                    active_slot="rootfs_b",
+                    standby_slot="rootfs_a",
+                    active_dev="/dev/sda4",
+                    standby_dev="/dev/sda3",
+                    platform="grub",
+                )
+            ),
+        )
+
+        assert _after.get_booted_ota_status() == OTAStatus.SUCCESS
+        assert _after.load_standby_image_id() == "image-a"
+
+
 class TestWhereTheStateGoes:
     """The status files must outlive the reboot and the staged payload must survive
     until the DPI has consumed it, and where that is differs per device side. Written

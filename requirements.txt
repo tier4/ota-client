@@ -76,7 +76,7 @@ ota-image-libs @ https://github.com/tier4/ota-image-libs/releases/download/v0.10
     # via otaclient
 otaclient-iot-logging-server-pb2 @ https://github.com/tier4/otaclient-iot-logging-server/releases/download/v1.3.0/otaclient_iot_logging_server_pb2-1.0.0-py3-none-any.whl
     # via otaclient
-otaclient-pb2 @ https://github.com/tier4/otaclient-api/releases/download/v1.1.0/otaclient_pb2-1.1.0-py3-none-any.whl
+otaclient-pb2 @ https://github.com/tier4/otaclient-api/releases/download/v1.2.0/otaclient_pb2-1.2.0-py3-none-any.whl
     # via otaclient
 packaging==26.3
     # via otaclient

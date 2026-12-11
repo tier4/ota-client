@@ -125,6 +125,7 @@ class Consts:
     OTA_VERSION_DETAIL_FNAME = "version_detail"
     SLOT_IN_USE_FNAME = "slot_in_use"
     OTA_FAILURE_INFO_FNAME = "failure_info"
+    OTA_STANDBY_IMAGE_ID_FNAME = "standby_image_id"
 
     DEFAULT_VERSION_STR = ""
 
