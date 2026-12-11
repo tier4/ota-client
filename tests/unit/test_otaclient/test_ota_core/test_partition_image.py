@@ -586,8 +586,8 @@ class TestDownloadMetadata:
         with pytest.raises(ota_errors.OTAImageNoPayloadForECU) as exc_info:
             read_metadata(_updater, _served, pool=pool)
         assert str(exc_info.value).endswith(
-            "the OTA image has no payload for ECU 'autoware' with release key 'dev'; "
-            "it has payloads for ECU perception"
+            "no payload for ECU 'autoware' with release key 'dev'; "
+            "the image has payloads for ECU perception"
         )
 
     @pytest.mark.parametrize(
@@ -1102,13 +1102,15 @@ class TestDownloadAndApply:
         _updater = make_updater(
             tmp_path, FakeInstaller(install_error=PartitionInstallerVerdict("refused"))
         )
-        with pytest.raises(
-            ota_errors.PartitionInstallFailed, match="did not apply"
-        ) as e:
+        with pytest.raises(ota_errors.PartitionInstallFailed) as e:
             _updater.apply(version="2.9.0")
         assert isinstance(e.value, ota_errors.ApplyOTAUpdateFailed)
         assert e.value.failure_type == FailureType.RECOVERABLE
-        assert e.value.get_failure_reason().startswith("E546: ")
+        # the installer's reason is the cause as it is, nothing wrapped around it
+        assert e.value.get_failure_reason() == (
+            "E546: update not installed, the ECU keeps its current slot; "
+            "cause: refused; action: fix what the cause names, then retry"
+        )
 
     def test_an_installer_that_did_not_end_by_itself_stays_unrecoverable(
         self, tmp_path: Path
@@ -1122,11 +1124,12 @@ class TestDownloadAndApply:
                 )
             ),
         )
-        with pytest.raises(ota_errors.ApplyOTAUpdateFailed, match="did not apply") as e:
+        with pytest.raises(ota_errors.ApplyOTAUpdateFailed) as e:
             _updater.apply(version="2.9.0")
         assert not isinstance(e.value, ota_errors.PartitionInstallFailed)
         assert e.value.failure_type == FailureType.UNRECOVERABLE
         assert e.value.get_failure_reason().startswith("E542: ")
+        assert e.value.failure_detail == "the DPI did not finish install within 3600s"
 
 
 #
@@ -1442,7 +1445,7 @@ class TestExecute:
             ),
         )
 
-        with pytest.raises(ota_errors.PartitionInstallFailed, match="did not apply"):
+        with pytest.raises(ota_errors.PartitionInstallFailed, match="^refused$"):
             _updater.execute()
 
         _boot_controller: FakeBootController = _updater._boot_controller  # type: ignore[assignment]
@@ -1463,7 +1466,10 @@ class TestExecute:
             installer=FakeInstaller(install_error=RuntimeError("boom")),
         )
 
-        with pytest.raises(ota_errors.ApplyOTAUpdateFailed, match="unspecific") as e:
+        with pytest.raises(
+            ota_errors.ApplyOTAUpdateFailed,
+            match="^unexpected error: RuntimeError: boom$",
+        ) as e:
             _updater.execute()
 
         assert _updater._boot_controller.failed is True  # type: ignore[attr-defined]

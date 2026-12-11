@@ -36,7 +36,10 @@ from otaclient._status_monitor import (
     StatusReport,
 )
 from otaclient._types import AbortState, UpdatePhase, VersionDetail
-from otaclient.boot_control._jetson_common import parse_nv_tegra_release
+from otaclient.boot_control._jetson_common import (
+    BSPVersion,
+    parse_nv_tegra_release,
+)
 from otaclient.boot_control._jetson_uefi import JetsonUEFIBootControl
 from otaclient.boot_control._ota_config_files import load_ota_config_files_from_image
 from otaclient.boot_control.protocol import BootControllerProtocol
@@ -72,6 +75,17 @@ logger = logging.getLogger(__name__)
 DEFAULT_STATUS_QUERY_INTERVAL = 1
 
 STANDBY_SLOT_USED_SIZE_THRESHOLD = 0.8
+
+
+def _bsp_mismatch_cause(
+    bsp_vers: tuple[BSPVersion | None, BSPVersion] | None,
+) -> str:
+    """Name the two BSP versions that do not match, as the cause of E462."""
+    _image_bsp, _fw_bsp = bsp_vers or (None, None)
+    return (
+        f"the image is for BSP {_image_bsp.dump() if _image_bsp else '(unreadable)'}, "
+        f"this ECU's firmware is BSP {_fw_bsp.dump() if _fw_bsp else '(unknown)'}"
+    )
 
 
 class OTAUpdaterBase(OTAUpdateInitializer):
@@ -239,11 +253,11 @@ class OTAUpdaterBase(OTAUpdateInitializer):
         except Exception as e:
             if is_caused_by_enospc(e):
                 raise ota_errors.StandbySlotInsufficientSpace(
-                    f"no space left on standby slot when applying update: {e!r}",
+                    "the standby slot ran out of space while the update was applied",
                     module=__name__,
                 ) from e
             raise ota_errors.ApplyOTAUpdateFailed(
-                f"failed to apply update to standby slot: {e!r}", module=__name__
+                ota_errors.describe_exc(e), module=__name__
             ) from e
 
     def _preserve_ota_image_meta_at_post_update(self) -> None:
@@ -380,7 +394,7 @@ class OTAUpdaterBase(OTAUpdateInitializer):
                 # NOTE: boot controller raises its own BootControlPreUpdateFailed(and its sub-classes),
                 #       other unexpected failures during pre-update are reported as PreUpdateFailed.
                 with ota_errors.raise_as_ota_error(
-                    ota_errors.PreUpdateFailed, "pre-update failed", module=__name__
+                    ota_errors.PreUpdateFailed, module=__name__
                 ):
                     self._pre_update()
 
@@ -392,7 +406,7 @@ class OTAUpdaterBase(OTAUpdateInitializer):
             # NOTE: boot controller raises its own BootControlPostUpdateFailed(and its sub-classes),
             #       other unexpected failures during post-update are reported as PostUpdateFailed.
             with ota_errors.raise_as_ota_error(
-                ota_errors.PostUpdateFailed, "post-update failed", module=__name__
+                ota_errors.PostUpdateFailed, module=__name__
             ):
                 self._post_update()
             self._finalize_update()
@@ -427,9 +441,10 @@ class OTAUpdaterBase(OTAUpdateInitializer):
                 raise ota_errors.OTAAbortSignal(
                     "abort in progress", module=__name__
                 ) from e
-            _err_msg = f"unspecific error, update failed: {e!r}"
             self._boot_controller.on_operation_failure()
-            raise ota_errors.ApplyOTAUpdateFailed(_err_msg, module=__name__) from e
+            raise ota_errors.ApplyOTAUpdateFailed(
+                f"unexpected error: {ota_errors.describe_exc(e)}", module=__name__
+            ) from e
         finally:
             ensure_umount(self._session_workdir, ignore_error=True)
             shutil.rmtree(self._session_workdir, ignore_errors=True)
@@ -484,12 +499,8 @@ class OTAUpdaterForLegacyOTAImage(LegacyOTAImageSupportMixin, OTAUpdaterBase):
             _download_bsp_ver
         )
         if not _check_res:
-            _err_msg = (
-                f"OTA image's BSP version doesn't match(input_bsp: fw_bsp={_bsp_vers}) "
-                "ECU current slot's firmware BSP version, reject OTA!"
-            )
             raise ota_errors.BootControlBSPVersionCompatibilityFailed(
-                _err_msg, module=__name__
+                _bsp_mismatch_cause(_bsp_vers), module=__name__
             )
 
 
@@ -523,12 +534,8 @@ class OTAUpdaterForOTAImageV1(OTAImageV1SupportMixin, OTAUpdaterBase):
 
         _check_res, _bsp_vers = _bootloader.current_slot_bsp_ver_check(_bsp_ver_str)
         if not _check_res:
-            _err_msg = (
-                f"OTA image's BSP version doesn't match(input_bsp: fw_bsp={_bsp_vers}) "
-                "ECU current slot's firmware BSP version, reject OTA!"
-            )
             raise ota_errors.BootControlBSPVersionCompatibilityFailed(
-                _err_msg, module=__name__
+                _bsp_mismatch_cause(_bsp_vers), module=__name__
             )
 
     def _process_metadata(self, only_metadata_verification: bool = False) -> None:

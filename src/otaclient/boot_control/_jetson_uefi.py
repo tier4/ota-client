@@ -133,7 +133,9 @@ class NVBootctrlJetsonUEFI(NVBootctrlCommon):
             bsp_ver_str = ma.group("bsp_ver")
             bsp_ver = BSPVersion.parse(bsp_ver_str)
         except ValueError as e:
-            raise NVBootctrlExecError(f"invalid bsp version: {e!r}") from e
+            raise NVBootctrlExecError(
+                f"invalid bsp version: {ota_errors.describe_exc(e)}"
+            ) from e
 
         if bsp_ver.major_rev == 0:
             _err_msg = f"invalid BSP version: {bsp_ver_str}, this might indicate an incomplete flash!"
@@ -300,7 +302,9 @@ def _ensure_esp_mounted(
         yield
         cmdhelper.umount(mount_point, raise_exception=False)
     except Exception as e:
-        _err_msg = f"failed to mount {esp_dev} to {mount_point}: {e!r}"
+        _err_msg = (
+            f"failed to mount {esp_dev} to {mount_point}: {ota_errors.describe_exc(e)}"
+        )
         logger.error(_err_msg)
         raise JetsonUEFIBootControlError(_err_msg) from e
 
@@ -768,7 +772,7 @@ class _UEFIBootControl:
             assert fw_bsp_version, "bsp version information not available"
             logger.info(f"current slot firmware BSP version: {fw_bsp_version}")
         except Exception as e:
-            _err_msg = f"failed to detect BSP version: {e!r}"
+            _err_msg = f"failed to detect BSP version: {ota_errors.describe_exc(e)}"
             logger.error(_err_msg)
             raise JetsonUEFIBootControlError(_err_msg) from None
 
@@ -822,7 +826,7 @@ class _UEFIBootControl:
                 NVBootctrlJetsonUEFI.get_active_bootloader_slot()
             )
         except NVBootctrlExecError as e:
-            _err_msg = f"failed to get slot info: {e!r}"
+            _err_msg = f"failed to get slot info: {ota_errors.describe_exc(e)}"
             logger.error(_err_msg)
             raise JetsonUEFIBootControlError(_err_msg) from e
         logger.info(f"{current_slot=}, {standby_slot=}")
@@ -839,7 +843,7 @@ class _UEFIBootControl:
                 cmdhelper.get_parent_dev(current_rootfs_devpath)
             )
         except Exception as e:
-            _err_msg = f"failed to detect rootfs dev: {e!r}"
+            _err_msg = f"failed to detect rootfs dev: {ota_errors.describe_exc(e)}"
             logger.error(_err_msg)
             raise JetsonUEFIBootControlError(_err_msg) from e
 
@@ -859,7 +863,7 @@ class _UEFIBootControl:
                 "PARTUUID", current_rootfs_devpath
             ).strip()
         except Exception as e:
-            _err_msg = f"failed to detect rootfs PARTUUID: {e!r}"
+            _err_msg = f"failed to detect rootfs PARTUUID: {ota_errors.describe_exc(e)}"
             logger.error(_err_msg)
             raise JetsonUEFIBootControlError(_err_msg) from e
 
@@ -934,8 +938,9 @@ class JetsonUEFIBootControl(BootControllerBase):
 
             logger.info("jetson-uefi boot control start up finished")
         except Exception as e:
-            _err_msg = f"failed to start jetson-uefi controller: {e!r}"
-            raise ota_errors.BootControlStartupFailed(_err_msg, module=__name__) from e
+            raise ota_errors.BootControlStartupFailed(
+                f"jetson-uefi: {ota_errors.describe_exc(e)}", module=__name__
+            ) from e
 
     def _finalize_switching_boot(self) -> bool:
         """Verify firmware update result and write firmware BSP version file.
@@ -1031,7 +1036,7 @@ class JetsonUEFIBootControl(BootControllerBase):
         # ------ update extlinux.conf ------ #
         with ota_errors.raise_as_ota_error(
             ota_errors.BootControlBootConfigUpdateFailed,
-            "failed to update extlinux.conf for standby slot",
+            "updating extlinux.conf",
             module=__name__,
         ):
             update_standby_slot_extlinux_cfg(
@@ -1078,16 +1083,14 @@ class JetsonUEFIBootControl(BootControllerBase):
 
         with ota_errors.raise_as_ota_error(
             ota_errors.BootControlFirmwareUpdateFailed,
-            "failed to prepare firmware update",
+            "preparing the firmware update",
             module=__name__,
         ):
             firmware_update_triggered = self._firmware_update()
         # NOTE: manual switch boot will cancel the scheduled firmware update!
         if not firmware_update_triggered:
             with ota_errors.raise_as_ota_error(
-                ota_errors.BootControlSwitchBootFailed,
-                "failed to switch boot to standby slot",
-                module=__name__,
+                ota_errors.BootControlSwitchBootFailed, module=__name__
             ):
                 self._uefi_control.switch_boot_to_standby()
             logger.info(
@@ -1104,7 +1107,7 @@ class JetsonUEFIBootControl(BootControllerBase):
             )
             with ota_errors.raise_as_ota_error(
                 ota_errors.BootControlBootConfigUpdateFailed,
-                "failed to copy standby slot's /boot to internal emmc",
+                "copying /boot to the internal eMMC",
                 module=__name__,
             ):
                 copy_standby_slot_boot_to_internal_emmc(

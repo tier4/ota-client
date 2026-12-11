@@ -223,7 +223,8 @@ class TestInstall:
             "print('the delta applies to a9ec... which is not what /dev/sda3 holds', file=sys.stderr)\n"
             "sys.exit(1)",
         )
-        with pytest.raises(DPIError, match="exit 1: the delta applies") as _exc:
+        # the DPI's reason alone: it is what the operator reads as the cause
+        with pytest.raises(DPIError, match="^the delta applies") as _exc:
             DPIClient(_dpi).install(
                 package=Path("p"), version="1", ecu_id="autoware", release_key="dev"
             )
@@ -233,7 +234,7 @@ class TestInstall:
     def test_an_install_ended_by_a_signal_is_no_verdict(self, tmp_path: Path):
         """What a DPI killed mid-write left is not known: no verdict of its own."""
         _dpi = fake_dpi(tmp_path, "import os, signal; os.kill(os.getpid(), signal.SIGKILL)")
-        with pytest.raises(DPIError, match="exit -9") as _exc:
+        with pytest.raises(DPIError, match="signal 9 during install") as _exc:
             DPIClient(_dpi).install(
                 package=Path("p"), version="1", ecu_id="autoware", release_key="dev"
             )
@@ -318,9 +319,7 @@ class TestReboot:
             "platform will not reset into it now', file=sys.stderr)\n"
             "sys.exit(1)",
         )
-        with pytest.raises(
-            DPIError, match="failed reboot with exit 1: 3.0.0 is staged"
-        ):
+        with pytest.raises(DPIError, match="^3.0.0 is staged"):
             DPIClient(_dpi).reboot()
 
     def test_the_reboot_is_given_time_for_a_reset_the_dpi_waits_for(self, monkeypatch):

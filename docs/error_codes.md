@@ -6,20 +6,43 @@ The error codes are defined in `src/otaclient/errors.py`.
 
 ## `failure_reason` format
 
+The `failure_reason` is what the operator reads (for example on the FMS console), so it tells three things in one short line:
+what happened, why, and what to do about it.
+
 ```text
-E<code>: <description>[; detail: <detail message>]
+E<code>: <description>[; cause: <cause>][; action: <action>]
 ```
 
 - `E<code>` is the 3-digit error code listed below.
-- `<description>` is the fixed description of the error code.
-- `<detail message>` is the context-specific message of this failure, truncated to at most 256 chars.
-  It is omitted when no detail is available.
+- `<description>` is what happened, and the state the ECU is left in when it matters. It is fixed for the error code.
+- `<cause>` is why this failure happened: the context-specific message of this failure, in one line.
+  It is omitted when no cause is available.
+- `<action>` is what to do about it. It is fixed for the error code, and omitted when there is nothing to do (`E470`, `E499`).
 
-Example:
+The whole `failure_reason` is at most 300 chars.
+The description and the action are always reported as they are; a cause that does not fit is shortened in its middle (marked with `...`),
+so that both what was being done (its head) and the root cause (its tail) can still be read.
+
+Examples:
 
 ```text
-E504: downloading made no progress for too long, please check the network connection to the OTA image server or upper otaproxy; detail: OTA resources downloading made no progress for 300s, abort OTA
+E504: download stalled; cause: no progress for 300s while downloading the OTA image; action: check the network to the OTA image server or the upper otaproxy, then retry
 ```
+
+```text
+E507: not enough disk space for the update; cause: the payload needs 36.23 GiB staged in /opt/data/ota/staged/1.2.3/image, which has 1.40 GiB free; action: free up space on the ECU or use a smaller OTA image, then retry
+```
+
+```text
+E409: another OTA is in progress, this request is ignored; action: wait for it to finish, then retry
+```
+
+### Writing an error
+
+- Keep the description and the action of an error class short: together with the code and the separators they take at most 130 chars(`MAX_FIXED_REASON_LEN`), the rest is left for the cause.
+- The cause says what the description does not: do not repeat the description in it("failed to ...: failed to ...").
+- Describe an exception with `describe_exc(e)`, not with `repr(e)`: no quoting and no nested class names, and the last stderr line of a failed command.
+- When the one who reads the failure can fix it, say how in the cause(which file, how much space, which version).
 
 ## Persistence across restarts
 

@@ -167,7 +167,8 @@ class TestBootControllerBase:
             controller.pre_update(standby_as_ref=False, erase_standby=False)
 
         assert type(exc_info.value) is ota_errors.BootControlPreUpdateFailed
-        assert "failed on pre_update" in str(exc_info.value)
+        # the cause is what the inner exception says, without repr or a prefix
+        assert exc_info.value.failure_detail == "Exception: write ota_status failed"
 
     def test_pre_update_prepare_standby_failure(self, controller):
         controller._mp_control.prepare_standby_dev.side_effect = Exception(
@@ -235,7 +236,7 @@ class TestBootControllerBase:
             controller.post_update(update_version="2.0.0")
 
         assert type(exc_info.value) is ota_errors.BootControlPostUpdateFailed
-        assert "failed on post_update" in str(exc_info.value)
+        assert exc_info.value.failure_detail == "ValueError: Platform-specific error"
 
     @pytest.mark.parametrize(
         "error_cls",

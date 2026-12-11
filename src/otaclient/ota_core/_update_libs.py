@@ -66,6 +66,7 @@ from otaclient_common import (
 from otaclient_common._typing import StrOrPath
 from otaclient_common.downloader import DownloadInactiveTimeout, DownloadResult
 from otaclient_common.persist_file_handling import PersistFilesHandler
+from otaclient_common.retry_task_map import TasksEnsureFailed
 
 from ._common import download_exception_handler
 from ._download_resources import SliceDownloadResult
@@ -322,10 +323,9 @@ class DeltaCalculator:
 
             return all_resource_digests
         except Exception as e:
-            _err_msg = f"failed to generate delta: {e!r}"
-            logger.exception(_err_msg)
+            logger.exception(f"failed to generate delta: {e!r}")
             raise ota_errors.UpdateDeltaGenerationFailed(
-                _err_msg, module=__name__
+                ota_errors.describe_exc(e), module=__name__
             ) from e
 
 
@@ -390,9 +390,10 @@ def metadata_download_err_handler():
     except ota_errors.OTAError:
         raise  # raise top-level OTAError as it
     except (SignCertInvalid, NoCAStoreAvailable) as e:
-        _err_msg = f"failed to verify sign certificate: {e}"
-        logger.error(_err_msg, exc_info=e)
-        raise ota_errors.MetadataJWTVerficationFailed(_err_msg, module=__name__) from e
+        logger.error(f"failed to verify sign certificate: {e}", exc_info=e)
+        raise ota_errors.MetadataJWTVerficationFailed(
+            ota_errors.describe_exc(e), module=__name__
+        ) from e
     except ImagePayloadNotFound as e:
         # a valid image built for other ECUs or another release key: not E422's
         #   "broken", which sends the reader after the image's integrity
@@ -400,20 +401,33 @@ def metadata_download_err_handler():
         logger.error(_err_msg)
         raise ota_errors.OTAImageNoPayloadForECU(_err_msg, module=__name__) from e
     except ImageMetadataInvalid as e:
-        _err_msg = f"image metadata invalid: {e}"
-        logger.error(_err_msg, exc_info=e)
-        raise ota_errors.OTAImageInvalid(_err_msg, module=__name__) from e
+        logger.error(f"image metadata invalid: {e}", exc_info=e)
+        raise ota_errors.OTAImageInvalid(
+            ota_errors.describe_exc(e), module=__name__
+        ) from e
     except DownloadInactiveTimeout as e:
         _err_msg = (
-            f"OTA image metadata downloading made no progress for "
-            f"{cfg.DOWNLOAD_INACTIVE_TIMEOUT}s, abort OTA"
+            f"no progress for {cfg.DOWNLOAD_INACTIVE_TIMEOUT}s "
+            "while downloading the OTA image metadata"
         )
         logger.error(_err_msg, exc_info=e)
         raise ota_errors.DownloadStalled(_err_msg, module=__name__) from e
     except Exception as e:
-        _err_msg = f"failed to prepare ota metafiles: {e!r}"
-        logger.error(_err_msg, exc_info=e)
-        raise ota_errors.OTAMetaDownloadFailed(_err_msg, module=__name__) from e
+        logger.error(f"failed to prepare ota metafiles: {e!r}", exc_info=e)
+        raise ota_errors.OTAMetaDownloadFailed(
+            _describe_download_failure(e), module=__name__
+        ) from e
+
+
+def _describe_download_failure(exc: Exception) -> str:
+    """What interrupted a downloading, as the cause of the failure."""
+    if isinstance(exc, TasksEnsureFailed):
+        # NOTE: str() of it is its repr. What it gave up on says why; its own message
+        #       repeats that one within the retry counters.
+        if exc.cause is not None:
+            return ota_errors.describe_exc(exc.cause)
+        return str(exc.args[0]) if exc.args else type(exc).__name__
+    return ota_errors.describe_exc(exc)
 
 
 def raise_on_download_resources_failed(exc: Exception) -> NoReturn:
@@ -428,15 +442,16 @@ def raise_on_download_resources_failed(exc: Exception) -> NoReturn:
 
     if isinstance(exc, DownloadInactiveTimeout):
         _err_msg = (
-            f"OTA resources downloading made no progress for "
-            f"{cfg.DOWNLOAD_INACTIVE_TIMEOUT}s, abort OTA"
+            f"no progress for {cfg.DOWNLOAD_INACTIVE_TIMEOUT}s "
+            "while downloading the OTA image"
         )
         logger.error(_err_msg)
         raise ota_errors.DownloadStalled(_err_msg, module=__name__) from exc
 
-    _err_msg = f"OTA resources downloading interrupted: {exc!r}"
-    logger.error(_err_msg)
-    raise ota_errors.OTAResourceDownloadFailed(_err_msg, module=__name__) from exc
+    logger.error(f"OTA resources downloading interrupted: {exc!r}")
+    raise ota_errors.OTAResourceDownloadFailed(
+        _describe_download_failure(exc), module=__name__
+    ) from exc
 
 
 def process_persistents(

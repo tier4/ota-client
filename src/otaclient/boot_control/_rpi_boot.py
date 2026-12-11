@@ -136,7 +136,9 @@ class _RPIBootControl:
             assert active_slot_dev
             self.active_slot_dev = active_slot_dev
         except Exception as e:
-            _err_msg = f"failed to detect current rootfs device: {e!r}"
+            _err_msg = (
+                f"failed to detect current rootfs device: {ota_errors.describe_exc(e)}"
+            )
             logger.error(_err_msg)
             raise _RPIBootControllerError(_err_msg) from e
 
@@ -153,7 +155,9 @@ class _RPIBootControl:
             # NOTE that we allow extra partitions presented after sd<x>3.
             assert len(device_tree) >= 4, "need at least 3 partitions"
         except Exception as e:
-            _err_msg = f"failed to detect partition layout: {e!r}"
+            _err_msg = (
+                f"failed to detect partition layout: {ota_errors.describe_exc(e)}"
+            )
             logger.error(_err_msg)
             raise _RPIBootControllerError(_err_msg) from None
 
@@ -344,9 +348,12 @@ class _RPIBootControl:
                 logger.info("flash-kernel succeeded!")
                 os.sync()
         except subprocess.CalledProcessError as e:
-            _err_msg = f"flash-kernel failed: {e!r}\nstderr: {e.stderr.decode()}\nstdout: {e.stdout.decode()}"
-            logger.error(_err_msg)
-            raise _RPIBootControllerError(_err_msg) from None
+            logger.error(
+                f"flash-kernel failed: {e!r}\nstderr: {e.stderr.decode()}\nstdout: {e.stdout.decode()}"
+            )
+            raise _RPIBootControllerError(
+                f"flash-kernel failed: {ota_errors.describe_exc(e)}"
+            ) from None
 
         try:
             # flash-kernel will install the kernel and initrd.img files from /boot to /boot/firmware
@@ -370,7 +377,7 @@ class _RPIBootControl:
             flag_file.write_text("")
             os.sync()
         except Exception as e:
-            _err_msg = f"failed to apply new kernel,initrd.img for {target_slot}: {e!r}"
+            _err_msg = f"failed to apply new kernel,initrd.img for {target_slot}: {ota_errors.describe_exc(e)}"
             logger.error(_err_msg)
             raise _RPIBootControllerError(_err_msg) from None
 
@@ -456,9 +463,10 @@ class RPIBootController(BootControllerBase):
             )
             logger.info("rpi_boot starting finished")
         except Exception as e:
-            _err_msg = f"failed to start rpi boot controller: {e!r}"
-            logger.error(_err_msg)
-            raise ota_errors.BootControlStartupFailed(_err_msg, module=__name__) from e
+            logger.error(f"failed to start rpi boot controller: {e!r}")
+            raise ota_errors.BootControlStartupFailed(
+                f"rpi_boot: {ota_errors.describe_exc(e)}", module=__name__
+            ) from e
 
     def _write_standby_fstab(self):
         """Override the standby's fstab file.
@@ -478,7 +486,7 @@ class RPIBootController(BootControllerBase):
             logger.debug(f"{_updated_fstab_str=}")
             write_str_to_file_atomic(_fstab_fpath, _updated_fstab_str)
         except Exception as e:
-            _err_msg = f"failed to update fstab file for standby slot: {e!r}"
+            _err_msg = f"failed to update fstab file for standby slot: {ota_errors.describe_exc(e)}"
             logger.error(_err_msg)
             raise _RPIBootControllerError(_err_msg) from e
 
@@ -506,14 +514,12 @@ class RPIBootController(BootControllerBase):
         )
         with ota_errors.raise_as_ota_error(
             ota_errors.BootControlBootConfigUpdateFailed,
-            "failed to update fstab for standby slot",
+            "writing fstab",
             module=__name__,
         ):
             self._write_standby_fstab()
         with ota_errors.raise_as_ota_error(
-            ota_errors.BootControlFirmwareUpdateFailed,
-            "failed to update firmware for standby slot",
-            module=__name__,
+            ota_errors.BootControlFirmwareUpdateFailed, module=__name__
         ):
             self._rpiboot_control.update_firmware(
                 target_slot=self._rpiboot_control.standby_slot,
@@ -521,7 +527,7 @@ class RPIBootController(BootControllerBase):
             )
         with ota_errors.raise_as_ota_error(
             ota_errors.BootControlSwitchBootFailed,
-            "failed to prepare tryboot.txt for switching boot to standby slot",
+            "preparing tryboot.txt",
             module=__name__,
         ):
             self._rpiboot_control.prepare_tryboot_txt()

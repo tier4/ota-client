@@ -126,8 +126,8 @@ def test_an_image_with_nothing_for_this_ecu_names_the_ecus_it_is_for(tmp_path: P
         select(_helper)
 
     assert str(exc_info.value) == (
-        "the OTA image has no payload for ECU 'autoware' with release key 'dev'; "
-        "it has payloads for ECU main, perception"
+        "no payload for ECU 'autoware' with release key 'dev'; "
+        "the image has payloads for ECU main, perception"
     )
     # still an invalid image's metadata to a caller that knows only that
     assert isinstance(exc_info.value, ImageMetadataInvalid)
@@ -147,13 +147,13 @@ def test_this_ecus_payload_for_another_release_key_is_named(tmp_path: Path):
         select(_helper)
 
     assert str(exc_info.value) == (
-        "the OTA image has no payload for ECU 'autoware' with release key 'dev'; "
-        "it has this ECU's payload for release key prd(overlay)"
+        "no payload for ECU 'autoware' with release key 'dev'; "
+        "the image has this ECU's payload for release key prd(overlay)"
     )
 
 
 def test_many_other_ecus_are_cut_short(tmp_path: Path):
-    """failure_reason keeps 256 chars of the detail: the list of ECUs is capped."""
+    """failure_reason is kept short: the list of ECUs is capped."""
     _ecus = [f"ecu{i:02d}" for i in range(10)]
     _helper = helper_with(tmp_path, *(file_based_payload(e) for e in _ecus))
 
@@ -161,14 +161,15 @@ def test_many_other_ecus_are_cut_short(tmp_path: Path):
         select(_helper)
 
     assert str(exc_info.value).endswith(
-        "it has payloads for ECU ecu00, ecu01, ecu02, ecu03, ecu04, ecu05 and 4 more"
+        "the image has payloads for ECU ecu00, ecu01, ecu02, ecu03, ecu04, ecu05 "
+        "and 4 more"
     )
 
 
 def test_an_image_with_no_ecu_payload_at_all_says_so(tmp_path: Path):
     _helper = helper_with(tmp_path)
 
-    with pytest.raises(ImagePayloadNotFound, match="it has no ECU payload$"):
+    with pytest.raises(ImagePayloadNotFound, match="the image has no ECU payload$"):
         select(_helper)
 
 
