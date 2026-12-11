@@ -307,7 +307,7 @@ class _CBootControl:
                 rootfs=cfg.ACTIVE_ROOT
             )
         except Exception as e:
-            _err_msg = f"failed to detect BSP version: {e!r}"
+            _err_msg = f"failed to detect BSP version: {ota_errors.describe_exc(e)}"
             logger.error(_err_msg)
             raise JetsonCBootContrlError(_err_msg) from None
         logger.info(f"{rootfs_bsp_version=}")
@@ -367,7 +367,7 @@ class _CBootControl:
                 self.current_rootfs_slot = current_rootfs_slot = current_bootloader_slot
                 self.standby_rootfs_slot = standby_rootfs_slot = standby_bootloader_slot
         except NVBootctrlExecError as e:
-            _err_msg = f"failed to detect slot info: {e!r}"
+            _err_msg = f"failed to detect slot info: {ota_errors.describe_exc(e)}"
             logger.error(_err_msg)
             raise JetsonCBootContrlError(_err_msg) from e
 
@@ -392,7 +392,7 @@ class _CBootControl:
                 cmdhelper.get_parent_dev(current_rootfs_devpath)
             )
         except Exception as e:
-            _err_msg = f"failed to detect rootfs: {e!r}"
+            _err_msg = f"failed to detect rootfs: {ota_errors.describe_exc(e)}"
             logger.error(_err_msg)
             raise JetsonCBootContrlError(_err_msg) from e
 
@@ -411,7 +411,9 @@ class _CBootControl:
                 "PARTUUID", current_rootfs_devpath
             ).strip()
         except Exception as e:
-            _err_msg = f"failed to detect rootfs dev partuuid: {e!r}"
+            _err_msg = (
+                f"failed to detect rootfs dev partuuid: {ota_errors.describe_exc(e)}"
+            )
             logger.error(_err_msg)
             raise JetsonCBootContrlError(_err_msg) from e
 
@@ -517,8 +519,9 @@ class JetsonCBootControl(BootControllerBase):
 
             logger.info("jetson-cboot boot control start up finished")
         except Exception as e:
-            _err_msg = f"failed to start jetson-cboot controller: {e!r}"
-            raise ota_errors.BootControlStartupFailed(_err_msg, module=__name__) from e
+            raise ota_errors.BootControlStartupFailed(
+                f"jetson-cboot: {ota_errors.describe_exc(e)}", module=__name__
+            ) from e
 
     def _finalize_switching_boot(self) -> bool:
         """
@@ -625,7 +628,7 @@ class JetsonCBootControl(BootControllerBase):
         # ------ update extlinux.conf ------ #
         with ota_errors.raise_as_ota_error(
             ota_errors.BootControlBootConfigUpdateFailed,
-            "failed to update extlinux.conf for standby slot",
+            "updating extlinux.conf",
             module=__name__,
         ):
             update_standby_slot_extlinux_cfg(
@@ -637,15 +640,15 @@ class JetsonCBootControl(BootControllerBase):
 
         # ------ firmware update ------ #
         with ota_errors.raise_as_ota_error(
-            ota_errors.BootControlFirmwareUpdateFailed,
-            "firmware update failed",
-            module=__name__,
+            ota_errors.BootControlFirmwareUpdateFailed, module=__name__
         ):
             firmware_update_result = self._firmware_update()
             if firmware_update_result is None:
                 logger.info("no firmware update occurs")
             elif firmware_update_result is False:
-                raise JetsonCBootContrlError("firmware update failed")
+                raise JetsonCBootContrlError(
+                    "the firmware was not written, see the otaclient log"
+                )
             else:
                 logger.info("new firmware is written to the standby slot")
 
@@ -666,7 +669,7 @@ class JetsonCBootControl(BootControllerBase):
             )
             with ota_errors.raise_as_ota_error(
                 ota_errors.BootControlBootConfigUpdateFailed,
-                "failed to copy standby slot's /boot to internal emmc",
+                "copying /boot to the internal eMMC",
                 module=__name__,
             ):
                 copy_standby_slot_boot_to_internal_emmc(
@@ -680,9 +683,7 @@ class JetsonCBootControl(BootControllerBase):
 
         # ------ switch boot to standby ------ #
         with ota_errors.raise_as_ota_error(
-            ota_errors.BootControlSwitchBootFailed,
-            "failed to switch boot to standby slot",
-            module=__name__,
+            ota_errors.BootControlSwitchBootFailed, module=__name__
         ):
             self._cboot_control.switch_boot_to_standby()
 

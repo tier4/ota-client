@@ -172,17 +172,13 @@ class BootControllerBase(ABC):
             _module = self.__class__.__module__
             # Step 2: Prepare standby slot device
             with ota_errors.raise_as_ota_error(
-                ota_errors.BootControlStandbySlotPrepareFailed,
-                "failed to prepare standby slot device",
-                module=_module,
+                ota_errors.BootControlStandbySlotPrepareFailed, module=_module
             ):
                 self._pre_update_prepare_standby(erase_standby=erase_standby)
 
             # Step 3: Mount slots
             with ota_errors.raise_as_ota_error(
-                ota_errors.BootControlSlotMountFailed,
-                "failed to mount slots",
-                module=_module,
+                ota_errors.BootControlSlotMountFailed, module=_module
             ):
                 self._mp_control.mount_standby()
                 self._mp_control.mount_active()
@@ -196,10 +192,9 @@ class BootControllerBase(ABC):
             logger.error(f"failed on pre_update: {e!r}")
             raise  # keep the more specific error from the inner steps
         except Exception as e:
-            _err_msg = f"failed on pre_update: {e!r}"
-            logger.error(_err_msg)
+            logger.error(f"failed on pre_update: {e!r}")
             raise ota_errors.BootControlPreUpdateFailed(
-                _err_msg, module=self.__class__.__module__
+                ota_errors.describe_exc(e), module=self.__class__.__module__
             ) from e
 
     def post_update(
@@ -247,10 +242,9 @@ class BootControllerBase(ABC):
             logger.error(f"failed on post_update: {e!r}")
             raise  # keep the more specific error from the inner steps
         except Exception as e:
-            _err_msg = f"failed on post_update: {e!r}"
-            logger.error(_err_msg)
+            logger.error(f"failed on post_update: {e!r}")
             raise ota_errors.BootControlPostUpdateFailed(
-                _err_msg, module=self.__class__.__module__
+                ota_errors.describe_exc(e), module=self.__class__.__module__
             ) from e
 
     # ====== Platform-specific hook methods ======

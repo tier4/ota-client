@@ -25,6 +25,7 @@ from requests import Response
 
 from ota_metadata.errors import ImageMetadataInvalid, ImagePayloadNotFound
 from otaclient import errors as ota_errors
+from otaclient.configs.cfg import cfg
 from otaclient.ota_core import _common
 from otaclient.ota_core._common import (
     download_exception_handler,
@@ -75,6 +76,28 @@ class TestDownloadExceptionHandler:
         with pytest.raises(expected_error) as exc_info:
             download_exception_handler(_failed_future(exc))
         assert exc_info.value.failure_errcode_str == expected_errcode
+
+    def test_http_error_names_the_file_without_the_query_of_its_url(self):
+        """Which file the server refused is the cause; a query may carry credentials."""
+        _resp = Response()
+        _resp.status_code = 404
+        _resp.url = "https://ota.example.com/v1/blobs/sha256/ab12?Signature=secret"
+        _exc = requests_exc.HTTPError("404 Client Error", response=_resp)
+
+        with pytest.raises(ota_errors.OTAImageNotFound) as exc_info:
+            download_exception_handler(_failed_future(_exc))
+        assert exc_info.value.failure_detail == (
+            "HTTP 404 for https://ota.example.com/v1/blobs/sha256/ab12"
+        )
+
+    def test_no_space_names_where_it_ran_out(self):
+        _exc = OSError(errno.ENOSPC, "No space left on device", "/mnt/standby/a_file")
+
+        with pytest.raises(ota_errors.StandbySlotInsufficientSpace) as exc_info:
+            download_exception_handler(_failed_future(_exc))
+        assert exc_info.value.failure_detail == (
+            "no space left while downloading to /mnt/standby/a_file"
+        )
 
     @pytest.mark.parametrize(
         "exc",
@@ -140,6 +163,10 @@ class TestRaiseOnDownloadResourcesFailed:
                 DownloadInactiveTimeout("downloader stuck for 300 seconds, abort")
             )
         assert exc_info.value.failure_errcode_str == "E504"
+        assert exc_info.value.failure_detail == (
+            f"no progress for {cfg.DOWNLOAD_INACTIVE_TIMEOUT}s "
+            "while downloading the OTA image"
+        )
 
     def test_other_failure(self):
         with pytest.raises(ota_errors.OTAResourceDownloadFailed) as exc_info:
@@ -147,6 +174,20 @@ class TestRaiseOnDownloadResourcesFailed:
                 TasksEnsureFailed("execution interrupted due to thread pool shutdown")
             )
         assert exc_info.value.failure_errcode_str == "E521"
+        # what interrupted it, as it says itself: no repr around it
+        assert exc_info.value.failure_detail == (
+            "execution interrupted due to thread pool shutdown"
+        )
+
+    def test_other_failure_names_the_error_the_downloads_gave_up_on(self):
+        _cause = requests_exc.ConnectionError("conn reset")
+        _exc = TasksEnsureFailed.caused_by(
+            f"_total_retry_count=7 exceeds self._max_total_retry=6, abort! last exc: {_cause}",
+            cause=_cause,
+        )
+        with pytest.raises(ota_errors.OTAResourceDownloadFailed) as exc_info:
+            raise_on_download_resources_failed(_exc)
+        assert exc_info.value.failure_detail == "ConnectionError: conn reset"
 
 
 class TestMetadataDownloadErrHandler:
@@ -165,12 +206,12 @@ class TestMetadataDownloadErrHandler:
         """A valid image without this ECU's payload is E464, not E422's "broken"."""
         with pytest.raises(ota_errors.OTAImageNoPayloadForECU) as exc_info:
             with metadata_download_err_handler():
-                raise ImagePayloadNotFound("the OTA image has no payload for ECU 'x'")
+                raise ImagePayloadNotFound("no payload for ECU 'x'")
         assert exc_info.value.failure_errcode_str == "E464"
         assert exc_info.value.get_failure_reason() == (
-            "E464: failed to complete OTA as the OTA image has no payload for this ECU, "
-            "please check that the image is built for this ECU's ID and OTA release key; "
-            "detail: the OTA image has no payload for ECU 'x'"
+            "E464: OTA image has no payload for this ECU; "
+            "cause: no payload for ECU 'x'; "
+            "action: use an image built for this ECU's ID and OTA release key"
         )
         # a more specific E422, as E404 is
         assert isinstance(exc_info.value, ota_errors.OTAImageInvalid)

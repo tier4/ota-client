@@ -110,9 +110,10 @@ TARGET_USERSPACE_LIB_DIR=nvidia"""
             return_value=parsed_version,
         )
 
+        # what the check returns on a mismatch: the image's and the firmware's
         mock_boot_controller.current_slot_bsp_ver_check.return_value = (
             False,
-            "R35.4.1",
+            (parsed_version, BSPVersion(35, 4, 1)),
         )
 
         with pytest.raises(
@@ -120,8 +121,10 @@ TARGET_USERSPACE_LIB_DIR=nvidia"""
         ) as exc_info:
             updater._nvidia_jetson_check_bsp_legacy()
 
-        assert "doesn't match" in str(exc_info.value)
-        assert "R35.4.1" in str(exc_info.value)
+        # both versions are named, so that the right image can be chosen
+        assert exc_info.value.failure_detail == (
+            "the image is for BSP R36.4.0, this ECU's firmware is BSP R35.4.1"
+        )
 
     def test_bsp_version_check_with_empty_download_content(
         self, mock_ota_updater: tuple, mocker: MockerFixture

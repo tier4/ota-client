@@ -181,7 +181,8 @@ class OTAClient:
             _boot_controller_type = get_boot_controller(ecu_info.bootloader)
         except Exception as e:
             _ota_err = ota_errors.BootControlPlatformUnsupported(
-                f"failed to determine boot controller: {e!r}", module=__name__
+                f"bootloader {ecu_info.bootloader.value}: {ota_errors.describe_exc(e)}",
+                module=__name__,
             )
             self._on_failure(
                 e,
@@ -198,7 +199,7 @@ class OTAClient:
                 e
                 if isinstance(e, ota_errors.OTAError)
                 else ota_errors.BootControlStartupFailed(
-                    f"boot controller startup failed: {e!r}", module=__name__
+                    ota_errors.describe_exc(e), module=__name__
                 )
             )
             self._on_failure(
@@ -481,15 +482,13 @@ class OTAClient:
                 image_id=request.image_id,
             )
 
-            _no_ca_err = "no CA chains are installed, reject any OTA update"
+            _no_ca_err = f"no valid CA certificate under {cfg.CERT_DPATH}"
             _is_v1 = check_if_ota_image_v1(url_base, downloader_pool=download_pool)
             if _is_v1 is None:
                 # Not a verdict on the image: the server was not reached (or kept
                 #   failing), so the update is retried later, not refused as legacy.
                 raise ota_errors.OTAMetaDownloadFailed(
-                    "the OTA image server could not be reached to tell the "
-                    "image's version",
-                    module=__name__,
+                    "the OTA image server could not be reached", module=__name__
                 )
             if _is_v1:
                 logger.info(f"{url_base} hosts new OTA image version1")
@@ -510,8 +509,7 @@ class OTAClient:
                 )
                 if _kind is None:
                     raise ota_errors.OTAMetaDownloadFailed(
-                        "the image index could not be read to tell the payload's kind",
-                        module=__name__,
+                        "the image index could not be read", module=__name__
                     )
                 if _kind:
                     # an overlay image: the payload is laid over the running base,
@@ -576,9 +574,8 @@ class OTAClient:
                     # slot, which this layout does not have: refused here, before
                     # any status record is written for an update that cannot run.
                     raise ota_errors.OTAImageInvalid(
-                        "a legacy OTA image cannot be applied to a partition-based "
-                        "layout; this ECU takes the partition-based payload of a v1 "
-                        "OTA image",
+                        "a legacy OTA image; this ECU takes the partition-based "
+                        "payload of a v1 OTA image",
                         module=__name__,
                     )
                 OTAUpdaterForLegacyOTAImage(
@@ -606,7 +603,7 @@ class OTAClient:
                 e
                 if isinstance(e, ota_errors.OTAError)
                 else ota_errors.OTAErrorUnrecoverable(
-                    f"unexpected error during OTA update: {e!r}", module=__name__
+                    ota_errors.describe_exc(e), module=__name__
                 )
             )
             if self._abort_handler.state in (
@@ -722,7 +719,7 @@ class OTAClient:
             logger.info("[client update] entering local update...")
             if not self.ca_chains_store:
                 raise ota_errors.CACertNotInstalled(
-                    "no CA chains are installed, reject any OTA update",
+                    f"no valid CA certificate under {cfg.CERT_DPATH}",
                     module=__name__,
                 )
 

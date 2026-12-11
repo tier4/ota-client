@@ -78,22 +78,31 @@ def download_exception_handler(_fut: Future[Any]) -> bool:
                 return False
 
             http_errcode = _response.status_code
+            # NOTE: only the path of the URL is reported, a query may carry credentials.
+            _url = (_response.url or "").partition("?")[0]
+            _err_msg = f"HTTP {http_errcode}" + (f" for {_url}" if _url else "")
             if http_errcode in [HTTPStatus.FORBIDDEN, HTTPStatus.UNAUTHORIZED]:
-                _err_msg = (
-                    f"download failed with critical HTTP error: {exc.errno}, {exc!r}"
+                burst_suppressed_logger.error(
+                    f"download failed with critical HTTP error: {exc!r}", exc_info=exc
                 )
-                burst_suppressed_logger.error(_err_msg, exc_info=exc)
                 raise ota_errors.UpdateRequestCookieInvalid(_err_msg, module=__name__)
 
             if http_errcode == HTTPStatus.NOT_FOUND:
-                _err_msg = f"download failed with 404 on some file(s): {exc!r}"
-                burst_suppressed_logger.error(_err_msg, exc_info=exc)
+                burst_suppressed_logger.error(
+                    f"download failed with 404 on some file(s): {exc!r}", exc_info=exc
+                )
                 raise ota_errors.OTAImageNotFound(_err_msg, module=__name__)
 
         if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
-            _err_msg = f"download failed due to space insufficient: {exc!r}"
-            burst_suppressed_logger.error(_err_msg, exc_info=exc)
-            raise ota_errors.StandbySlotInsufficientSpace(_err_msg, module=__name__)
+            burst_suppressed_logger.error(
+                f"download failed due to space insufficient: {exc!r}", exc_info=exc
+            )
+            raise ota_errors.StandbySlotInsufficientSpace(
+                f"no space left while downloading to {exc.filename}"
+                if exc.filename
+                else "no space left while downloading",
+                module=__name__,
+            )
 
         # handled exceptions, let the upper caller do the retry
         return False
@@ -126,9 +135,7 @@ def handle_upper_proxy(_upper_proxy: str) -> None:
             probing_timeout=WAIT_FOR_OTAPROXY_ONLINE,
         )
     except ConnectionError as e:
-        _err_msg = (
-            f"otaproxy@{_upper_proxy} is not online after {WAIT_FOR_OTAPROXY_ONLINE}s"
-        )
+        _err_msg = f"no response from {_upper_proxy} within {WAIT_FOR_OTAPROXY_ONLINE}s"
         logger.error(_err_msg)
         raise ota_errors.UpperOTAProxyUnreachable(_err_msg, module=__name__) from e
 
@@ -139,14 +146,12 @@ def prepare_cookies(cookies_json: str) -> dict[str, str]:
     try:
         cookies = json.loads(cookies_json)
     except ValueError as e:
-        _err_msg = "cookie is invalid: not a valid json"
+        _err_msg = "the cookies are not valid JSON"
         logger.error(_err_msg)
         raise ota_errors.InvalidUpdateRequest(_err_msg, module=__name__) from e
 
     if not isinstance(cookies, dict):
-        _err_msg = (
-            f"cookie is invalid: expecting json object, got {type(cookies).__name__}"
-        )
+        _err_msg = f"the cookies must be a JSON object, not {type(cookies).__name__}"
         logger.error(_err_msg)
         raise ota_errors.InvalidUpdateRequest(_err_msg, module=__name__)
     return cookies

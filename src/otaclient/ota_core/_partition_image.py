@@ -118,7 +118,7 @@ def _ensure_the_staging_root_is_ours(root: Path) -> None:
         ensure_private_dir(root, mode=0o700)
     except OSError as e:
         raise ota_errors.ApplyOTAUpdateFailed(
-            f"the staging root {root} is not ours to stage in, refusing: {e}",
+            f"the staging root {root} is not otaclient's alone: {e}",
             module=__name__,
         ) from e
 
@@ -302,8 +302,8 @@ class PartitionImageUpdater:
             # names the mismatch, as ota_metadata/v1.py does for the opposite case.
             if image_index.find_image(self._image_id) is not None:
                 raise ota_errors.OTAImageInvalid(
-                    f"the payload for {self._image_id} is file-based, which this ECU, "
-                    "whose slots are written as partition images, does not apply",
+                    f"the payload for {self._image_id} is file-based, "
+                    "this ECU takes a partition-based payload",
                     module=__name__,
                 )
             if image_index.find_image_payload(self._image_id) is None:
@@ -325,7 +325,8 @@ class PartitionImageUpdater:
             )
         except Exception as e:
             raise ota_errors.OTAImageInvalid(
-                f"the payload manifest is invalid: {e!r}", module=__name__
+                f"the payload manifest is invalid: {ota_errors.describe_exc(e)}",
+                module=__name__,
             ) from e
 
         yield from self._fetch_blob(
@@ -337,7 +338,8 @@ class PartitionImageUpdater:
             )
         except Exception as e:
             raise ota_errors.OTAImageInvalid(
-                f"the payload config is invalid: {e!r}", module=__name__
+                f"the payload config is invalid: {ota_errors.describe_exc(e)}",
+                module=__name__,
             ) from e
 
         # The update agent package, when the image ships one. Its manifest goes into
@@ -358,7 +360,9 @@ class PartitionImageUpdater:
                 )
             except Exception as e:
                 raise ota_errors.OTAImageInvalid(
-                    f"the update agent package is invalid: {e!r}", module=__name__
+                    "the update agent package is invalid: "
+                    f"{ota_errors.describe_exc(e)}",
+                    module=__name__,
                 ) from e
 
         self.image_config = _config
@@ -437,8 +441,8 @@ class PartitionImageUpdater:
         if self._delta_fits(entry, data_image=data_image):
             return PlannedBlob(entry.delta, f"{what} delta")
         raise ota_errors.ApplyOTAUpdateFailed(
-            f"{what} delta does not apply to this device: it does not hold the bytes "
-            "the delta was built from",
+            f"{what} delta does not apply: this ECU does not hold the bytes it was "
+            "built from; use a full image or a delta from the version this ECU runs",
             module=__name__,
         )
 
@@ -547,13 +551,15 @@ class PartitionImageUpdater:
             # The installer's own failure, before any reboot: what it does on a
             #   failure has run, the ECU runs the slot it ran, and the next update
             #   writes the standby slot again.
+            #   The cause is its reason alone: the description of the error says
+            #   whose it is.
             raise ota_errors.PartitionInstallFailed(
-                f"the installer did not apply the payload: {e!r}", module=__name__
+                ota_errors.describe_exc(e), module=__name__
             ) from e
         except PartitionInstallError as e:
             # Not run, overran its time or killed: what it left is not known.
             raise ota_errors.ApplyOTAUpdateFailed(
-                f"the installer did not apply the payload: {e!r}", module=__name__
+                ota_errors.describe_exc(e), module=__name__
             ) from e
 
 
@@ -799,9 +805,8 @@ class OTAUpdaterForPartitionImage(OTAUpdateInitializer):
         then reported as a failed switch."""
         if all(_p.action is PartitionAction.keep for _p in config.partitions):
             raise ota_errors.OTAImageInvalid(
-                "the payload writes no slot (data images or firmware alone), which is "
-                "applied by a trial boot of the running slot; this client tries a "
-                "slot switch only",
+                "the payload writes no slot (data images or firmware alone), "
+                "this otaclient only applies a payload that writes a slot",
                 module=__name__,
             )
 
@@ -920,7 +925,7 @@ class OTAUpdaterForPartitionImage(OTAUpdateInitializer):
             # record is written is not.
             with self._abort_handler.critical_zone():
                 with ota_errors.raise_as_ota_error(
-                    ota_errors.PreUpdateFailed, "pre-update failed", module=__name__
+                    ota_errors.PreUpdateFailed, module=__name__
                 ):
                     self._boot_controller.pre_update(
                         standby_as_ref=False, erase_standby=True
@@ -948,7 +953,7 @@ class OTAUpdaterForPartitionImage(OTAUpdateInitializer):
             #   and the new slot's otaclient drops it once its base is committed
             OverlayStore().carry_history_to(None, to_version=self.update_version)
             with ota_errors.raise_as_ota_error(
-                ota_errors.PostUpdateFailed, "post-update failed", module=__name__
+                ota_errors.PostUpdateFailed, module=__name__
             ):
                 self._boot_controller.post_update(
                     self.update_version, version_detail=self._version_detail
@@ -976,7 +981,7 @@ class OTAUpdaterForPartitionImage(OTAUpdateInitializer):
                 ) from e
             self._boot_controller.on_operation_failure()
             raise ota_errors.ApplyOTAUpdateFailed(
-                f"unspecific error, update failed: {e!r}", module=__name__
+                f"unexpected error: {ota_errors.describe_exc(e)}", module=__name__
             ) from e
         finally:
             self._downloader_pool.release_instance()

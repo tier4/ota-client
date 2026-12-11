@@ -28,6 +28,7 @@ from typing import Any, NamedTuple, Optional
 from pydantic import BeforeValidator, PlainSerializer
 from typing_extensions import Annotated, Literal, Self
 
+from otaclient import errors as ota_errors
 from otaclient_common import cmdhelper, replace_root
 from otaclient_common._io import write_str_to_file_atomic
 from otaclient_common._typing import StrOrPath
@@ -321,7 +322,7 @@ def detect_rootfs_bsp_version(rootfs: StrOrPath) -> BSPVersion:
     try:
         return parse_nv_tegra_release(Path(nv_tegra_release_fpath).read_text())
     except Exception as e:
-        _err_msg = f"failed to detect rootfs BSP version at: {rootfs}: {e!r}"
+        _err_msg = f"failed to detect rootfs BSP version at: {rootfs}: {ota_errors.describe_exc(e)}"
         logger.error(_err_msg)
         raise ValueError(_err_msg) from e
 

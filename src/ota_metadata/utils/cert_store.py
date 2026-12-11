@@ -40,6 +40,28 @@ CERT_NAME_PA = re.compile(r"(?P<chain>[\w\-]+)\.[\w\-]+\.pem")
 class CACertStoreInvalid(Exception): ...
 
 
+def why_cert_is_not_trusted(cert: Certificate, *, trusted: Iterable[str]) -> str:
+    """Say in one line why the sign <cert> of an OTA image is not trusted.
+
+    It is what the operator reads as the cause of the failure, so it names what to
+        look at: the cert's validity period (with the date of this ECU, as an ECU
+        with a wrong clock fails the same way), or else the CAs this ECU trusts.
+    """
+    _cert = f"sign certificate {cert.subject.rfc4514_string()!r}"
+    _now = datetime.now(tz=timezone.utc)
+    if _now > cert.not_valid_after_utc:
+        return (
+            f"{_cert} expired on {cert.not_valid_after_utc:%Y-%m-%d} "
+            f"(this ECU's date: {_now:%Y-%m-%d})"
+        )
+    if _now < cert.not_valid_before_utc:
+        return (
+            f"{_cert} is not valid before {cert.not_valid_before_utc:%Y-%m-%d} "
+            f"(this ECU's date: {_now:%Y-%m-%d})"
+        )
+    return f"{_cert} is not issued by a CA of this ECU: {', '.join(sorted(trusted))}"
+
+
 class CAChain(Dict[Name, Certificate]):
     """A dict that stores all the CA certs of a cert chains.
 

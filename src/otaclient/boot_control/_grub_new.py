@@ -412,7 +412,9 @@ class ABPartitionDetector:
             )
             assert _dev_path
         except Exception as e:
-            _err_msg = f"failed to detect current rootfs dev: {e!r}"
+            _err_msg = (
+                f"failed to detect current rootfs dev: {ota_errors.describe_exc(e)}"
+            )
             logger.error(_err_msg)
             raise GrubBootControllerError(_err_msg) from e
 
@@ -495,7 +497,7 @@ class ABPartitionDetector:
         except GrubBootControllerError:
             raise
         except Exception as e:
-            _err_msg = f"failed to detect boot device family tree: {e!r}"
+            _err_msg = f"failed to detect boot device family tree: {ota_errors.describe_exc(e)}"
             logger.error(_err_msg)
             raise GrubBootControllerError(_err_msg) from e
 
@@ -700,7 +702,9 @@ class _GrubBootHelperFuncs:
         try:
             cls._write_grubenv_atomic([f"saved_entry={slot_id}"])
         except Exception as e:
-            _err_msg = f"failed to configure default boot slot: {e!r}"
+            _err_msg = (
+                f"failed to configure default boot slot: {ota_errors.describe_exc(e)}"
+            )
             logger.exception(_err_msg)
             raise GrubBootControllerError(_err_msg) from e
 
@@ -717,7 +721,9 @@ class _GrubBootHelperFuncs:
                 [f"saved_entry={current_slot}", f"next_entry={next_slot}"]
             )
         except Exception as e:
-            _err_msg = f"failed to configure default boot slot: {e!r}"
+            _err_msg = (
+                f"failed to configure default boot slot: {ota_errors.describe_exc(e)}"
+            )
             logger.exception(_err_msg)
             raise GrubBootControllerError(_err_msg) from e
 
@@ -1343,7 +1349,7 @@ class _GrubBootControl(_GrubBootHelperFuncs):
             self._grub_set_default_atomic(_current_slot)
             return True
         except Exception as e:
-            _err_msg = f"failed to finalize switch boot: {e!r}"
+            _err_msg = f"failed to finalize switch boot: {ota_errors.describe_exc(e)}"
             logger.exception(_err_msg)
             raise GrubBootControllerError(_err_msg) from e
 
@@ -1383,9 +1389,10 @@ class GrubBootController(BootControllerBase):
             boot_control._ensure_legacy_compat_for_current_slot()
             logger.info("grub boot control start up finished")
         except Exception as e:
-            _err_msg = f"failed on start grub boot controller: {e!r}"
-            logger.error(_err_msg)
-            raise ota_errors.BootControlStartupFailed(_err_msg, module=__name__) from e
+            logger.error(f"failed on start grub boot controller: {e!r}")
+            raise ota_errors.BootControlStartupFailed(
+                f"grub: {ota_errors.describe_exc(e)}", module=__name__
+            ) from e
 
     def _install_new_ota_config_files_and_switch_boot(
         self, ota_config_files: OTAConfigFiles
@@ -1405,7 +1412,7 @@ class GrubBootController(BootControllerBase):
         try:
             with ota_errors.raise_as_ota_error(
                 ota_errors.BootControlBootConfigUpdateFailed,
-                "failed to install the OTA config files to the boot partition",
+                "installing the OTA config files to the boot partition",
                 module=__name__,
             ):
                 install_ota_config_files(ota_config_files, dst_ota_dpath=_ota_dpath)
@@ -1415,7 +1422,7 @@ class GrubBootController(BootControllerBase):
             )
             with ota_errors.raise_as_ota_error(
                 ota_errors.BootControlSwitchBootFailed,
-                "failed to configure grub-reboot to standby slot",
+                "configuring grub-reboot",
                 module=__name__,
             ):
                 self._boot_control.grub_reboot_to_standby()
@@ -1497,9 +1504,7 @@ class GrubBootController(BootControllerBase):
 
         # NOTE: order of function calls matters!
         with ota_errors.raise_as_ota_error(
-            ota_errors.BootControlBootConfigUpdateFailed,
-            "failed to setup boot files and boot config for standby slot",
-            module=__name__,
+            ota_errors.BootControlBootConfigUpdateFailed, module=__name__
         ):
             logger.info(
                 f"setup boot slot dir for standby slot({_standby_slot_id=}) ..."

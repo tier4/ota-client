@@ -84,18 +84,18 @@ class OTAClientUpdater(LegacyOTAImageSupportMixin, OTAUpdateInitializer):
             self._wait_sub_ecus()
             if self._is_same_client_package_version():
                 # to notify the status report after reboot
-                _err_msg = "client package version is the same, skip client update"
-                logger.info(_err_msg)
-                raise ota_errors.ClientUpdateSameVersions(_err_msg, module=__name__)
+                logger.info("client package version is the same, skip client update")
+                raise ota_errors.ClientUpdateSameVersions(module=__name__)
             else:
                 self._copy_client_package()
                 self._notify_data_ready()
         except ota_errors.ClientUpdateSameVersions:
             raise
         except Exception as e:
-            _err_msg = f"client update failed: {e!r}"
-            logger.exception(_err_msg)
-            raise ota_errors.ClientUpdateFailed(_err_msg, module=__name__) from e
+            logger.exception(f"client update failed: {e!r}")
+            raise ota_errors.ClientUpdateFailed(
+                ota_errors.describe_exc(e), module=__name__
+            ) from e
 
     def _download_client_package_resources(self) -> None:
         """Download OTA client."""
@@ -118,9 +118,10 @@ class OTAClientUpdater(LegacyOTAImageSupportMixin, OTAUpdateInitializer):
             ):
                 download_exception_handler(_fut)
         except Exception as e:
-            _err_msg = f"failed to download otaclient package: {e!r}"
-            logger.exception(_err_msg)
-            raise ota_errors.OTAClientPackageDownloadFailed(module=__name__) from e
+            logger.exception(f"failed to download otaclient package: {e!r}")
+            raise ota_errors.OTAClientPackageDownloadFailed(
+                ota_errors.describe_exc(e), module=__name__
+            ) from e
         finally:
             self._downloader_pool.shutdown()
 
