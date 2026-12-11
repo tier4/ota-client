@@ -324,6 +324,32 @@ class OTAStatusFilesControl:
         and the image the detail names does not survive the write."""
         remove_file(self.standby_ota_status_dir / cfg.OTA_VERSION_DETAIL_FNAME)
 
+    # the standby slot's image, as the current slot's record says
+
+    def load_recorded_standby_image_id(self) -> str:
+        """The image ID of what the standby slot holds, as recorded in the current
+        slot's status dir; "" when nothing is recorded."""
+        return read_str_from_file(
+            self.current_ota_status_dir / cfg.OTA_STANDBY_IMAGE_ID_FNAME, _default=""
+        )[:MAX_VERSION_STRING_LEN]
+
+    def remove_recorded_standby_image_id(self) -> None:
+        """Forget the standby slot's image ID: the slot is about to be written."""
+        remove_file(self.current_ota_status_dir / cfg.OTA_STANDBY_IMAGE_ID_FNAME)
+
+    def record_current_image_on_standby(self, image_id: str) -> None:
+        """Record in the standby slot's status dir the image ID of what the current
+        slot holds: the current slot is the standby once the standby slot runs.
+        "" removes the record.
+
+        NOTE: expecting standby slot to be mounted and ready for use!
+        """
+        _record = self.standby_ota_status_dir / cfg.OTA_STANDBY_IMAGE_ID_FNAME
+        if image_id:
+            write_str_to_file_atomic(_record, image_id)
+        else:
+            remove_file(_record)
+
     def pre_rollback_current(self):
         self._store_current_status(OTAStatus.FAILURE)
 

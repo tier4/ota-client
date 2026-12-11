@@ -22,7 +22,7 @@ import pytest
 import pytest_mock
 
 from ota_metadata.legacy2.metadata import OTAMetadata
-from otaclient._status_monitor import StatusReport
+from otaclient._status_monitor import SetStandbyImageIdReport, StatusReport
 from otaclient._types import AbortState, OTAStatus
 from otaclient.boot_control._ota_config_files import OTAConfigFiles
 from otaclient.ota_core import _updater
@@ -177,4 +177,41 @@ class TestPostUpdateOTAConfigFiles:
             "2.0.0",
             version_detail=None,
             ota_config_files=OTAConfigFiles(proxy_info=self.NEW_PROXY_INFO),
+        )
+
+
+class TestPreUpdateStandbyImageId:
+    def test_cleared_before_the_standby_slot_is_written(
+        self, tmp_path: Path, mocker: pytest_mock.MockerFixture
+    ):
+        """The standby's image stops being reported before pre_update drops its
+        record and the standby slot is written."""
+        mocker.patch(f"{_updater.__name__}.can_use_in_place_mode", return_value=False)
+        mocker.patch(f"{_updater.__name__}.save_fstable")
+        _queue: Queue[StatusReport] = Queue()
+        _reported_at_pre_update: list[object] = []
+        _boot_controller = mocker.MagicMock()
+        _boot_controller.pre_update.side_effect = lambda **_: (
+            _reported_at_pre_update.extend(
+                _queue.get_nowait().payload for _ in range(_queue.qsize())
+            )
+        )
+        _boot_controller.load_standby_slot_version.return_value = "1.0.0"
+        updater = SimpleNamespace(
+            _status_report_queue=_queue,
+            session_id="test_session",
+            _metrics=SimpleNamespace(),
+            _resource_dir_on_active=tmp_path / "no_resource_dir",
+            _session_workdir=tmp_path,
+            _ota_meta_store_on_standby=tmp_path / "standby/ota-meta",
+            _fst_db_helper=mocker.MagicMock(),
+            total_regulars_size=0,
+            _boot_controller=_boot_controller,
+        )
+
+        _updater.OTAUpdaterBase._pre_update(updater)  # type: ignore[arg-type]
+
+        assert _reported_at_pre_update == [SetStandbyImageIdReport()]
+        _boot_controller.pre_update.assert_called_once_with(
+            standby_as_ref=False, erase_standby=True
         )

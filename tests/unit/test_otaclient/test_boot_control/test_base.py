@@ -29,6 +29,7 @@ from otaclient.boot_control._ota_config_files import OTAConfigFiles
 from otaclient.boot_control._ota_status_control import OTAStatusFilesControl
 from otaclient.boot_control._slot_mnt_helper import SlotMountHelper
 from otaclient.boot_control.protocol import OverlayBootControllerProtocol
+from otaclient.configs.cfg import cfg
 
 
 def _make_concrete_boot_controller_cls(mocker: MockerFixture):
@@ -153,6 +154,7 @@ class TestBootControllerBase:
         controller.pre_update(standby_as_ref=False, erase_standby=True)
 
         controller._ota_status_control.pre_update_current.assert_called_once()
+        controller._ota_status_control.remove_recorded_standby_image_id.assert_called_once()
         controller._mp_control.prepare_standby_dev.assert_called_once()
         controller._mp_control.mount_standby.assert_called_once()
         controller._mp_control.mount_active.assert_called_once()
@@ -204,6 +206,27 @@ class TestBootControllerBase:
         controller._mp_control.umount_all.assert_called_once()
         assert controller.post_update_platform_called is True
         assert controller.post_update_ota_config_files == OTAConfigFiles()
+
+    @pytest.mark.parametrize(
+        "current_detail, expected",
+        [
+            pytest.param(VersionDetail(image_id="image-a"), "image-a", id="known"),
+            pytest.param(None, "", id="unknown"),
+        ],
+    )
+    def test_post_update_records_the_current_image_on_standby(
+        self, controller, current_detail, expected
+    ):
+        """The current slot is the updated slot's standby once it runs."""
+        controller._ota_status_control.load_active_slot_version_detail.return_value = (
+            current_detail
+        )
+
+        controller.post_update(update_version="2.0.0")
+
+        controller._ota_status_control.record_current_image_on_standby.assert_called_once_with(
+            expected
+        )
 
     def test_post_update_with_ota_config_files(self, controller):
         _ota_config_files = OTAConfigFiles(ecu_info="ecu_id: autoware\n")
@@ -266,6 +289,9 @@ class TestBootControllerBase:
         controller._ota_status_control.pre_update_current.side_effect = lambda: (
             call_order.append("pre_update_current")
         )
+        controller._ota_status_control.remove_recorded_standby_image_id.side_effect = (
+            lambda: call_order.append("remove_recorded_standby_image_id")
+        )
         controller._mp_control.prepare_standby_dev.side_effect = lambda **kwargs: (
             call_order.append("prepare_standby_dev")
         )
@@ -288,11 +314,47 @@ class TestBootControllerBase:
 
         assert call_order == [
             "pre_update_current",
+            "remove_recorded_standby_image_id",
             "prepare_standby_dev",
             "mount_standby",
             "mount_active",
             "platform_specific",
         ]
+
+    def test_standby_image_id_across_an_update(
+        self, tmp_path: Path, mocker: MockerFixture
+    ):
+        """Slot a runs image-a and updates slot b: once slot b runs, slot a is its
+        standby and holds image-a; slot a knows nothing of slot b's image."""
+        mocker.patch.object(
+            _image_version_file,
+            "load_image_version_detail",
+            return_value=VersionDetail(image_id="image-a"),
+        )
+        _dirs = {"a": tmp_path / "a", "b": tmp_path / "b"}
+
+        def _on(active: str, standby: str):
+            _ctrl = _make_concrete_boot_controller_cls(mocker)()
+            _ctrl._ota_status_control = OTAStatusFilesControl(
+                active_slot=active,
+                standby_slot=standby,
+                current_ota_status_dir=_dirs[active],
+                standby_ota_status_dir=_dirs[standby],
+                finalize_switching_boot=lambda: True,
+            )
+            return _ctrl
+
+        on_a = _on("a", "b")
+        # what the update that wrote slot a left there: the image slot b held then
+        (_dirs["a"] / cfg.OTA_STANDBY_IMAGE_ID_FNAME).write_text("image-0")
+        assert on_a.load_standby_image_id() == "image-0"
+
+        on_a.pre_update(standby_as_ref=False, erase_standby=True)
+        assert on_a.load_standby_image_id() == "", "slot b is being written"
+
+        on_a.post_update(update_version="2.0.0")
+        assert on_a.load_standby_image_id() == ""
+        assert _on("b", "a").load_standby_image_id() == "image-a"
 
     def test_default_pre_update_prepare_standby(self, controller):
         controller._pre_update_prepare_standby(erase_standby=True)

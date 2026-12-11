@@ -463,6 +463,46 @@ class TestOTAStatusFilesControl:
         # nothing to remove is not an error
         status_control.remove_standby_version_detail()
 
+    def test_recorded_standby_image_id(self):
+        """The image the current slot's record names for the standby; recorded into
+        the standby slot's dir for the boot it is written for."""
+        status_control = self._make_status_control()
+        assert status_control.load_recorded_standby_image_id() == ""
+
+        status_control.record_current_image_on_standby("image-a")
+        assert (
+            read_str_from_file(
+                self.slot_b_ota_status_dir / otaclient_cfg.OTA_STANDBY_IMAGE_ID_FNAME
+            )
+            == "image-a"
+        )
+        # the current slot's own record is another file
+        assert status_control.load_recorded_standby_image_id() == ""
+
+        # once slot_b runs, slot_a is its standby
+        on_slot_b = self._make_status_control(
+            active_slot=self.slot_b,
+            standby_slot=self.slot_a,
+            current_ota_status_dir=self.slot_b_ota_status_dir,
+            standby_ota_status_dir=self.slot_a_ota_status_dir,
+        )
+        assert on_slot_b.load_recorded_standby_image_id() == "image-a"
+
+        on_slot_b.remove_recorded_standby_image_id()
+        assert on_slot_b.load_recorded_standby_image_id() == ""
+        # nothing to remove is not an error
+        on_slot_b.remove_recorded_standby_image_id()
+
+    def test_record_current_image_on_standby_unknown(self):
+        """An image not known removes what an earlier write left in the standby slot."""
+        status_control = self._make_status_control()
+        _record = self.slot_b_ota_status_dir / otaclient_cfg.OTA_STANDBY_IMAGE_ID_FNAME
+        write_str_to_file_atomic(_record, "image-left-by-an-earlier-write")
+
+        status_control.record_current_image_on_standby("")
+
+        assert not _record.exists()
+
     def test_post_update_without_version_detail(self):
         """Test that post_update_standby without version_detail does not create the file."""
         status_control = self._make_status_control()

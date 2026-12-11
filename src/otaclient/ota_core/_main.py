@@ -405,12 +405,8 @@ class OTAClient:
         )
 
     def _report_standby_image_id(self) -> None:
-        """Report the image the standby slot holds, the base an image delta is
-        applied on: on a partition-based layout only, where the standby slot holds
-        one whole image and otaclient records which. On the other layouts the
-        standby slot is rebuilt file by file, and nothing is reported."""
-        if not isinstance(self.boot_controller, PartitionLayoutBootControllerProtocol):
-            return
+        """Report the image the standby slot holds, as otaclient recorded it: on a
+        partition-based layout, the base an image delta is applied on."""
         try:
             _image_id = self.boot_controller.load_standby_image_id()
         except Exception as e:  # never let it stop otaclient from starting

@@ -71,6 +71,16 @@ class BootControllerProtocol(Protocol):
         """Read the version info from the standby slot."""
 
     @abstractmethod
+    def load_standby_image_id(self) -> str:
+        """The image ID of what the standby slot holds, as otaclient recorded it when
+        it last wrote a slot, without mounting the standby slot; "" when it is not
+        known.
+
+        On a partition-based layout this is the base an image delta is applied on.
+            pre_update forgets it before the standby slot is written.
+        """
+
+    @abstractmethod
     def on_operation_failure(self) -> None:
         """Cleanup by boot_control implementation when OTA failed."""
 
@@ -212,16 +222,6 @@ class PartitionLayoutBootControllerProtocol(Protocol):
             whenever an update runs. otaclient owns what it puts there: it creates a
             subdirectory of its own (0700), stages every update under it, and removes
             anything else under that subdirectory at the start of an update.
-        """
-
-    @abstractmethod
-    def load_standby_image_id(self) -> str:
-        """The image ID of what the standby slot holds, the base an image delta is
-        applied on; "" when it is not known.
-
-        The standby slot of this layout holds one whole image, written by the
-            installer, so its image ID tells what bytes a delta would be applied
-            to. pre_update forgets it before the installer writes the slot.
         """
 
 
