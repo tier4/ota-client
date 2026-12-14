@@ -24,7 +24,7 @@ from otaclient import errors as ota_errors
 from otaclient._types import FailureType, OTAStatus, VersionDetail
 from otaclient_common import _env, cmdhelper
 
-from ._image_version_file import resolve_active_slot_version_detail
+from ._image_version_file import resolve_active_slot_version_detail, slot_image_id
 from ._ota_config_files import OTAConfigFiles
 from ._ota_status_control import OTAStatusFilesControl
 from ._slot_mnt_helper import SlotMountHelper
@@ -115,6 +115,21 @@ class BootControllerBase(ABC):
         """Read the version info from the standby slot."""
         return self._ota_status_control.load_standby_slot_version()
 
+    def load_standby_image_id(self) -> str:
+        """The image ID of what the standby slot holds, from the current slot's record.
+
+        The update that wrote the current slot recorded there the image of the slot
+            it ran from (`slot_image_id`): that slot is the standby now, and the update
+            left it as it was. The standby slot's own records are not read: on Jetson
+            and Raspberry Pi they are inside the standby slot, which is not mounted
+            here, and on every file-based layout they say what was requested for the
+            slot, not what its image is. "" when nothing is recorded (the current slot
+            was written by an otaclient older than this record), and when the record
+            is not of the last switch to this slot, or an update has started from it
+            since (see `load_recorded_standby_image_id`).
+        """
+        return self._ota_status_control.load_recorded_standby_image_id()
+
     def get_booted_ota_status(self) -> OTAStatus:
         """Get the ota_status loaded from status file during otaclient starts up."""
         return self._ota_status_control.booted_ota_status
@@ -166,8 +181,10 @@ class BootControllerBase(ABC):
         try:
             logger.info(f"{self.bootloader_type}: pre-update setup...")
 
-            # Step 1: Update active slot's ota_status
+            # Step 1: Update active slot's ota_status. The standby slot is written
+            #   from here on, so what it held is no longer known.
             self._ota_status_control.pre_update_current()
+            self._ota_status_control.remove_recorded_standby_image_id()
 
             _module = self.__class__.__module__
             # Step 2: Prepare standby slot device
@@ -218,10 +235,14 @@ class BootControllerBase(ABC):
         try:
             logger.info(f"{self.bootloader_type}: post-update setup...")
 
-            # Step 1: Update standby slot's ota-status
+            # Step 1: Update standby slot's ota-status. The current slot becomes the
+            #   standby once the updated slot runs, holding the image it runs now.
             self._ota_status_control.post_update_standby(
                 version=update_version,
                 version_detail=version_detail,
+            )
+            self._ota_status_control.record_current_image_on_standby(
+                slot_image_id(self)
             )
 
             # Step 2: Platform-specific operations (fstab, boot config, firmware, etc.)

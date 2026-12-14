@@ -158,6 +158,7 @@ class OTAClientStatus:
     otaclient_version: ClassVar[str] = __version__
     firmware_version: str = ""
     version_detail: Optional[VersionDetail] = None
+    standby_image_id: str = ""
 
     ota_status: OTAStatus = OTAStatus.INITIALIZED
     session_id: str = ""

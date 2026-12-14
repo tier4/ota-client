@@ -71,6 +71,18 @@ class BootControllerProtocol(Protocol):
         """Read the version info from the standby slot."""
 
     @abstractmethod
+    def load_standby_image_id(self) -> str:
+        """The image ID of what the standby slot holds, as otaclient recorded it when
+        it last switched slots, without mounting the standby slot; "" when it is not
+        known. The image's own ID (its version file's), not the release of an overlay
+        applied over it. pre_update forgets it before the standby slot is written.
+
+        On a partition-based layout it is what a delta in a vendor package (DRIVE
+            Update's) is applied on, the inactive chain. A delta the installer applies
+            itself is applied on the committed slot instead (`source_digest`).
+        """
+
+    @abstractmethod
     def on_operation_failure(self) -> None:
         """Cleanup by boot_control implementation when OTA failed."""
 

@@ -302,6 +302,7 @@ class StatusResponseEcuV2(ECUStatusSummary, MessageWrapper[pb2.StatusResponseEcu
     release_name: str
     release_id: str
     image_id: str
+    standby_image_id: str
 
     def __init__(
         self,
@@ -316,6 +317,7 @@ class StatusResponseEcuV2(ECUStatusSummary, MessageWrapper[pb2.StatusResponseEcu
         release_name: _Optional[str] = ...,
         release_id: _Optional[str] = ...,
         image_id: _Optional[str] = ...,
+        standby_image_id: _Optional[str] = ...,
     ) -> None: ...
 
     @property

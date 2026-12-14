@@ -66,6 +66,14 @@ class SetOTAClientMetaReport:
 
 
 @dataclass
+class SetStandbyImageIdReport:
+    """The image the standby slot holds, "" when it is not known: reported at
+    startup, and cleared when an update starts writing the standby slot."""
+
+    standby_image_id: str = ""
+
+
+@dataclass
 class UpdateProgressReport:
     class Type(Enum):
         # NOTE: PREPARE_LOCAL, DOWNLOAD_REMOTE and APPLY_DELTA are together
@@ -109,6 +117,7 @@ class SetUpdateMetaReport(UpdateMeta):
 class StatusReport:
     payload: Union[
         SetOTAClientMetaReport,
+        SetStandbyImageIdReport,
         UpdateProgressReport,
         OTAStatusChangeReport,
         OTAUpdatePhaseChangeReport,
@@ -272,6 +281,11 @@ class OTAClientStatusCollector:
             status_storage.firmware_version = payload.firmware_version
             if payload.version_detail is not None:
                 status_storage.version_detail = payload.version_detail
+            return True
+        # NOTE: not bound to a session: it is cleared in the middle of an update, and
+        #       what it says outlives the session either way
+        if isinstance(payload, SetStandbyImageIdReport):
+            status_storage.standby_image_id = payload.standby_image_id
             return True
 
         # ------ on session start/end ------ #

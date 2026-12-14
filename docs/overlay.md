@@ -104,6 +104,7 @@ A full OTA writes a new slot from its image, which runs with its slots' defaults
 While an overlay is applied, otaclient reports the overlay release (`release_name`, `release_id`) and the overlay image's ID as the ECU's `image_id`.
 When the overlay is dropped, the release recorded before it is reported again.
 The running image's own ID is in its version file, which an overlay does not change.
+Once a full OTA switches slots, the slot the overlay was applied on is the standby, and `standby_image_id` names its image (the version file's ID), not the overlay release its records still name.
 
 From the start of the download until the overlay is in place, the current slot records `FAILURE` with `E544` ("did not finish"): an update cut short by a stop of otaclient or a power loss is reported as failed, and the store is put back to the overlay before (or forward to the new one, when its release was already recorded) at the next start.
 

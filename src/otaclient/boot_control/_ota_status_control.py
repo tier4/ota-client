@@ -34,6 +34,10 @@ logger = logging.getLogger(__name__)
 
 FinalizeSwitchBootFunc = Callable[[], bool]
 MAX_VERSION_STRING_LEN = 2048
+RECORDS_OF_ONE_WRITE_WITHIN = 60
+"""Seconds: how far apart the mtimes of two records in one status dir may lie for them
+to be taken as made by one write. One write makes them one right after the other; two
+writes of a slot's records lie an update and a reboot apart."""
 
 
 class OTAStatusFilesControl:
@@ -242,6 +246,16 @@ class OTAStatusFilesControl:
 
     # helper methods
 
+    @staticmethod
+    def _written_together(ota_status_dir: Path, *fnames: str) -> bool:
+        """Whether the records `fnames` in `ota_status_dir` are there and were made by
+        one write (`RECORDS_OF_ONE_WRITE_WITHIN`)."""
+        try:
+            _mtimes = [(ota_status_dir / _f).stat().st_mtime for _f in fnames]
+        except OSError:
+            return False
+        return max(_mtimes) - min(_mtimes) <= RECORDS_OF_ONE_WRITE_WITHIN
+
     def _is_switching_boot(self, active_slot: str) -> bool:
         """Detect whether we should switch boot or not with ota_status files."""
         # evidence: ota_status
@@ -318,6 +332,88 @@ class OTAStatusFilesControl:
         self._store_standby_slot_in_use(self.standby_slot)
         # cleanup the failure info left by previous OTA on the standby slot
         remove_file(self.standby_ota_status_dir / cfg.OTA_FAILURE_INFO_FNAME)
+
+    def remove_standby_version_detail(self) -> None:
+        """Drop the standby slot's version detail: the slot is about to be written,
+        and the image the detail names does not survive the write."""
+        remove_file(self.standby_ota_status_dir / cfg.OTA_VERSION_DETAIL_FNAME)
+
+    def standby_version_detail_written_with_version(self) -> bool:
+        """Whether the standby slot's version detail was recorded by the write that
+        recorded its version. Every otaclient records the two together, but one given
+        no version detail (a request that named no release) leaves the detail before
+        it, of the image its write replaced, unless it removes that first (this one
+        does, at pre_update; older ones do not)."""
+        return self._written_together(
+            self.standby_ota_status_dir,
+            cfg.OTA_VERSION_FNAME,
+            cfg.OTA_VERSION_DETAIL_FNAME,
+        )
+
+    # the standby slot's image, as the current slot's record says
+
+    def load_recorded_standby_image_id(self) -> str:
+        """The image ID of what the standby slot holds, as recorded in the current
+        slot's status dir by the update that switched to this slot; "" when nothing
+        is recorded, or when the record is not of the last switch to this slot.
+
+        The record is bound to the slot_in_use file the switch wrote (as the failure
+        info is to the status file), which every otaclient rewrites when it switches
+        to a slot and when it starts an update from it (pre_update), also one that
+        does not know this record: a slot_in_use rewritten since tells that the
+        standby slot has been written since, or may have been.
+        """
+        _raw = read_str_from_file(
+            self.current_ota_status_dir / cfg.OTA_STANDBY_IMAGE_ID_FNAME, _default=""
+        )
+        if not _raw:
+            return ""
+        try:
+            _data = json.loads(_raw)
+            _image_id = str(_data["image_id"])[:MAX_VERSION_STRING_LEN]
+            _stat = (self.current_ota_status_dir / cfg.SLOT_IN_USE_FNAME).stat()
+            if (
+                _data["slot_in_use_ino"] != _stat.st_ino
+                or _data["slot_in_use_mtime_ns"] != _stat.st_mtime_ns
+            ):
+                logger.info(
+                    f"the standby slot was recorded as holding image {_image_id!r:.80}"
+                    ", but this slot's slot_in_use was rewritten since (an update "
+                    "started from this slot, or another switch to it): not read"
+                )
+                return ""
+            return _image_id
+        except Exception as e:
+            logger.warning(f"failed to load the standby slot's image, ignored: {e!r}")
+            return ""
+
+    def remove_recorded_standby_image_id(self) -> None:
+        """Forget the standby slot's image ID: the slot is about to be written."""
+        remove_file(self.current_ota_status_dir / cfg.OTA_STANDBY_IMAGE_ID_FNAME)
+
+    def record_current_image_on_standby(self, image_id: str) -> None:
+        """Record in the standby slot's status dir the image ID of what the current
+        slot holds: the current slot is the standby once the standby slot runs.
+        "" removes the record. Made right after post_update_standby, bound to the
+        standby's slot_in_use it wrote (see load_recorded_standby_image_id).
+
+        NOTE: expecting standby slot to be mounted and ready for use!
+        """
+        _record = self.standby_ota_status_dir / cfg.OTA_STANDBY_IMAGE_ID_FNAME
+        if not image_id:
+            remove_file(_record)
+            return
+        _stat = (self.standby_ota_status_dir / cfg.SLOT_IN_USE_FNAME).stat()
+        write_str_to_file_atomic(
+            _record,
+            json.dumps(
+                {
+                    "image_id": image_id,
+                    "slot_in_use_ino": _stat.st_ino,
+                    "slot_in_use_mtime_ns": _stat.st_mtime_ns,
+                }
+            ),
+        )
 
     def pre_rollback_current(self):
         self._store_current_status(OTAStatus.FAILURE)

@@ -433,12 +433,16 @@ class TestMessageFieldsCompatibility:
                 phase=v2.DOWNLOADING_OTA_FILES,
                 total_files_num=100,
             ),
+            image_id="image-a",
+            standby_image_id="image-b",
         )
         assert msg.ecu_id == "ecu_1"
         assert msg.firmware_version == "1.0.0"
         assert msg.otaclient_version == "2.5.0"
         assert msg.ota_status == v2.UPDATING
         assert msg.update_status.phase == v2.DOWNLOADING_OTA_FILES
+        assert msg.image_id == "image-a"
+        assert msg.standby_image_id == "image-b"
 
     def test_status_response_all_fields(self):
         msg = v2.StatusResponse(
@@ -607,6 +611,8 @@ class TestMessageSerializeRoundTrip:
                     phase=v2.DOWNLOADING_OTA_FILES,
                     total_files_num=100,
                 ),
+                image_id="image-a",
+                standby_image_id="image-b",
             )
         )
 
@@ -826,6 +832,8 @@ class TestApiTypesRoundTrip:
                 total_elapsed_time=_Duration(seconds=512),
                 downloading_elapsed_time=_Duration(seconds=300),
             ),
+            image_id="image-a",
+            standby_image_id="image-b",
         )
         compare_message(
             origin, api_types.StatusResponseEcuV2.convert(origin).export_pb()

@@ -75,6 +75,7 @@ from ota_metadata.utils.cert_store import CAStoreMap
 from ota_metadata.v1 import no_payload_message
 from otaclient import errors as ota_errors
 from otaclient._status_monitor import (
+    SetStandbyImageIdReport,
     SetUpdateMetaReport,
     StatusReport,
     UpdateProgressReport,
@@ -924,6 +925,15 @@ class OTAUpdaterForPartitionImage(OTAUpdateInitializer):
             # standby slot half written is safe to abandon, a slot armed before its
             # record is written is not.
             with self._abort_handler.critical_zone():
+                # What the standby slot holds is not known from here on, whatever
+                # comes of the write: reported as unknown (queued) before pre_update
+                # drops its records, so that no failure of pre_update leaves it
+                # reported.
+                self._status_report_queue.put_nowait(
+                    StatusReport(
+                        payload=SetStandbyImageIdReport(), session_id=self.session_id
+                    )
+                )
                 with ota_errors.raise_as_ota_error(
                     ota_errors.PreUpdateFailed, module=__name__
                 ):

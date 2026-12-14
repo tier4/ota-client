@@ -39,7 +39,7 @@ from pathlib import Path
 
 from otaclient._types import VersionDetail
 from otaclient.configs.cfg import cfg
-from otaclient.overlay import OverlayStore
+from otaclient.overlay import CurrentSlotRecords, OverlayStore
 from otaclient_common import _env, replace_root
 from otaclient_common._typing import StrOrPath
 
@@ -112,6 +112,33 @@ def running_image_id() -> str:
     otaclient reads): what an overlay's `base_image_id` is compared with."""
     _detail = load_image_version_detail()
     return _detail.image_id if _detail else ""
+
+
+def slot_image_id(records: CurrentSlotRecords) -> str:
+    """The ID of the image the running slot's root filesystem holds, "" when it is not
+    known: what the slot holds once it is the standby, recorded when an update leaves
+    it. Never raises.
+
+    The version file names it. Without one, the slot's record does, except where an
+    overlay applied over the image recorded its own release, which names the overlay
+    image: the image is then the one the slot recorded before the overlay.
+    """
+    try:
+        if _image_id := running_image_id():
+            return _image_id
+        _detail = records.load_recorded_version()[1]
+        _store = OverlayStore()
+        _applied = _store.applied_record()
+        if (
+            _applied is not None
+            and _store.why_not_trusted() is None
+            and _applied.is_recorded_by(records)
+        ):
+            _detail = _applied.base_version_detail
+        return _detail.image_id if _detail else ""
+    except Exception as e:
+        logger.warning(f"failed to tell the running slot's image: {e!r}")
+        return ""
 
 
 def _release_of_the_applied_overlay(

@@ -29,8 +29,10 @@ from otaclient.boot_control._image_version_file import (
     MAX_VERSION_FILE_SIZE,
     load_image_version_detail,
     resolve_active_slot_version_detail,
+    slot_image_id,
 )
 from otaclient.boot_control._ota_status_control import OTAStatusFilesControl
+from otaclient.overlay import AppliedRecord
 from otaclient_common import _env
 
 IMAGE_ID = "0b5c2a4e-6f1d-4c3b-9a8e-2d7f1e0c9b6a"
@@ -104,6 +106,7 @@ def no_overlay_applied(mocker: MockerFixture):
     _store = mocker.MagicMock()
     _store.why_not_trusted.return_value = None
     _store.whose_overlay.return_value = (None, None)
+    _store.applied_record.return_value = None
     mocker.patch.object(_image_version_file, "OverlayStore", return_value=_store)
 
 
@@ -362,3 +365,86 @@ class TestTheReleaseOfAnOverlay:
         assert resolve_active_slot_version_detail(
             recorded_overlay_release
         ) == VersionDetail(image_id=IMAGE_ID)
+
+
+class TestTheSlotsImage:
+    """The image the running slot's root filesystem holds: what the slot holds once
+    it is the standby (`standby_image_id`)."""
+
+    OVERLAY_RELEASE = VersionDetail(
+        release_name="params", release_id="rid-p", image_id="overlay-image"
+    )
+    BASE_RELEASE = VersionDetail(
+        release_name="v4.5.3", release_id="rid", image_id="base-image"
+    )
+
+    @pytest.fixture
+    def records(self, mocker: MockerFixture):
+        _records = mocker.MagicMock()
+        _records.load_recorded_version.return_value = ("v4.5.3", self.BASE_RELEASE)
+        return _records
+
+    @pytest.fixture
+    def from_image(self, mocker: MockerFixture):
+        return mocker.patch.object(
+            _image_version_file, "load_image_version_detail", return_value=None
+        )
+
+    def applied(self, mocker: MockerFixture, *, trusted: bool = True) -> None:
+        """The store holds the overlay of OVERLAY_RELEASE, applied over the base."""
+        _store = mocker.MagicMock()
+        _store.why_not_trusted.return_value = None if trusted else "not root's"
+        _store.applied_record.return_value = AppliedRecord(
+            overlay_manifest_digest="sha256:" + "0" * 64,
+            overlay_name="params",
+            overlay_version="1",
+            slots=[],
+            firmware_version="p-1",
+            release_name="params",
+            release_id="rid-p",
+            image_id="overlay-image",
+            base_version="v4.5.3",
+            base_version_detail=self.BASE_RELEASE,
+        )
+        mocker.patch.object(_image_version_file, "OverlayStore", return_value=_store)
+
+    def test_the_version_file_names_it(
+        self, mocker: MockerFixture, records, from_image
+    ):
+        """Also over an overlay, whose release the slot records."""
+        from_image.return_value = VersionDetail(image_id=IMAGE_ID)
+        records.load_recorded_version.return_value = ("p-1", self.OVERLAY_RELEASE)
+        self.applied(mocker)
+
+        assert slot_image_id(records) == IMAGE_ID
+
+    def test_without_one_the_record_does(self, records, from_image):
+        assert slot_image_id(records) == "base-image"
+
+    def test_a_recorded_overlay_release_is_not_the_image(
+        self, mocker: MockerFixture, records, from_image
+    ):
+        """The record names the overlay image; the image is the base the slot
+        recorded before the overlay."""
+        records.load_recorded_version.return_value = ("p-1", self.OVERLAY_RELEASE)
+        self.applied(mocker)
+
+        assert slot_image_id(records) == "base-image"
+
+    def test_a_store_not_trusted_is_not_read(
+        self, mocker: MockerFixture, records, from_image
+    ):
+        records.load_recorded_version.return_value = ("p-1", self.OVERLAY_RELEASE)
+        self.applied(mocker, trusted=False)
+
+        assert slot_image_id(records) == "overlay-image"
+
+    def test_nothing_anywhere_is_unknown(self, records, from_image):
+        records.load_recorded_version.return_value = ("", None)
+
+        assert slot_image_id(records) == ""
+
+    def test_it_never_raises(self, records, from_image):
+        records.load_recorded_version.side_effect = OSError("unreadable")
+
+        assert slot_image_id(records) == ""
