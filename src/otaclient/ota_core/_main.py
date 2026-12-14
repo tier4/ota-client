@@ -793,14 +793,26 @@ class OTAClient:
         """Main loop of ota_core process."""
         self._abort_handler.start()
 
-        _allow_request_after = 0
+        # NOTE(20261214): a request accepted holds off the next one for a while, as
+        #                 its executor thread has not published its busy status yet.
+        #                 Once that thread has ended, its final status alone tells
+        #                 whether this ECU is busy, and the hold ends there. A main
+        #                 ECU passes a request to its sub ECUs before taking it
+        #                 itself, so without this a sub ECU refused the update that
+        #                 follows a client update that failed at once (an image
+        #                 without a client package).
+        _allow_request_after = 0.0
+        _executor: threading.Thread | None = None
         while True:
-            _now = int(time.time())
             self._expire_aborted_status_report(time.monotonic())
             try:
                 request = req_queue.get(timeout=OP_CHECK_INTERVAL)
             except Empty:
                 continue
+            # read when the request has arrived, not before the wait for it
+            _now = time.monotonic()
+            if _executor is not None and not _executor.is_alive():
+                _allow_request_after, _executor = 0.0, None
 
             if isinstance(request, AbortRequestV2):
                 self._abort_handler.submit(request)
@@ -815,9 +827,10 @@ class OTAClient:
                 continue
 
             if _now < _allow_request_after or self.is_busy:
+                _held = max(_allow_request_after - _now, 0.0)
                 _err_msg = (
                     f"otaclient is busy at {self._live_ota_status} or "
-                    f"request too quickly({_allow_request_after=}), "
+                    f"request too quickly (held for {_held:.1f}s more), "
                     f"reject {request}"
                 )
                 logger.warning(_err_msg)
@@ -830,13 +843,13 @@ class OTAClient:
                 )
 
             elif isinstance(request, UpdateRequestV2):
-                _update_thread = threading.Thread(
+                _executor = threading.Thread(
                     target=self.update,
                     args=[request],
                     daemon=True,
                     name="ota_update_executor",
                 )
-                _update_thread.start()
+                _executor.start()
 
                 resp_queue.put_nowait(
                     IPCResponse(
@@ -849,13 +862,13 @@ class OTAClient:
                 self._aborted_status_report_deadline = None
 
             elif isinstance(request, ClientUpdateRequestV2):
-                _client_update_thread = threading.Thread(
+                _executor = threading.Thread(
                     target=self.client_update,
                     args=[request],
                     daemon=True,
                     name="ota_client_update_executor",
                 )
-                _client_update_thread.start()
+                _executor.start()
 
                 resp_queue.put_nowait(
                     IPCResponse(

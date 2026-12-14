@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 from queue import Empty, Queue
@@ -772,6 +773,151 @@ class TestOTAClient:
 
         assert resp_queue.put_nowait.call_args.args[0].res == IPCResEnum.ACCEPT
         assert self.ota_client._aborted_status_report_deadline is None
+
+    def _request(self, request_cls: type, session_id: str):
+        return request_cls(
+            version=self.UPDATE_FIRMWARE_VERSION,
+            url_base=self.OTA_IMAGE_URL,
+            cookies_json=self.UPDATE_COOKIES_JSON,
+            request_id="test-request-id",
+            session_id=session_id,
+        )
+
+    @staticmethod
+    def _join_executors() -> None:
+        for _thread in threading.enumerate():
+            if _thread.name in ("ota_update_executor", "ota_client_update_executor"):
+                _thread.join(timeout=5)
+
+    @pytest.mark.parametrize(
+        "request_cls, handler_name",
+        [
+            (UpdateRequestV2, "update"),
+            (ClientUpdateRequestV2, "client_update"),
+        ],
+    )
+    def test_main_loop_holds_off_a_request_while_the_executor_runs(
+        self,
+        request_cls: type,
+        handler_name: str,
+        mocker: pytest_mock.MockerFixture,
+    ):
+        """While the executor of the request accepted last still runs, the next
+        request within the hold is refused, whatever status it has published."""
+        mocker.patch(f"{OTA_CORE_MAIN_MODULE}.time").monotonic.return_value = 100.0
+        _release = threading.Event()
+        _update = mocker.patch.object(self.ota_client, "update")
+        _executor = mocker.patch.object(
+            self.ota_client, handler_name, side_effect=lambda _: _release.wait(10)
+        )
+        req_queue = mocker.MagicMock()
+        req_queue.get.side_effect = [
+            self._request(request_cls, "first"),
+            self._request(UpdateRequestV2, "second"),
+            _StopMainLoop(),
+        ]
+        resp_queue = mocker.MagicMock()
+
+        try:
+            with pytest.raises(_StopMainLoop):
+                self.ota_client.main(req_queue=req_queue, resp_queue=resp_queue)
+        finally:
+            _release.set()
+            self._join_executors()
+
+        assert [
+            _call.args[0].res for _call in resp_queue.put_nowait.call_args_list
+        ] == [IPCResEnum.ACCEPT, IPCResEnum.REJECT_BUSY]
+        assert "held for" in resp_queue.put_nowait.call_args.args[0].msg
+        assert [_call.args[0].session_id for _call in _executor.call_args_list] == [
+            "first"
+        ]
+        if handler_name == "client_update":
+            _update.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "request_cls, handler_name",
+        [
+            (UpdateRequestV2, "update"),
+            (ClientUpdateRequestV2, "client_update"),
+        ],
+    )
+    def test_main_loop_ends_the_hold_once_the_executor_has_ended(
+        self,
+        request_cls: type,
+        handler_name: str,
+        mocker: pytest_mock.MockerFixture,
+    ):
+        """An executor that has ended (a client update that failed at once, for one)
+        has published its final status, so the next request is taken at once: a
+        main ECU passes the update that follows a client update to its sub ECUs
+        first, and a sub ECU must not refuse it."""
+        mocker.patch(f"{OTA_CORE_MAIN_MODULE}.time").monotonic.return_value = 100.0
+        mocker.patch.object(self.ota_client, "update")
+        _executor = mocker.patch.object(self.ota_client, handler_name)
+
+        def _get(timeout: float):
+            _requests = (
+                self._request(request_cls, "first"),
+                self._request(UpdateRequestV2, "second"),
+            )
+            if req_queue.get.call_count <= len(_requests):
+                self._join_executors()
+                return _requests[req_queue.get.call_count - 1]
+            raise _StopMainLoop
+
+        req_queue = mocker.MagicMock()
+        req_queue.get.side_effect = _get
+        resp_queue = mocker.MagicMock()
+
+        with pytest.raises(_StopMainLoop):
+            self.ota_client.main(req_queue=req_queue, resp_queue=resp_queue)
+        self._join_executors()
+
+        assert [
+            _call.args[0].res for _call in resp_queue.put_nowait.call_args_list
+        ] == [IPCResEnum.ACCEPT, IPCResEnum.ACCEPT]
+        assert _executor.call_args_list[0].args[0].session_id == "first"
+        assert self.ota_client.update.call_args.args[0].session_id == "second"
+
+    def test_main_loop_times_the_hold_from_the_request_arrival(
+        self, mocker: pytest_mock.MockerFixture
+    ):
+        """The hold is timed from when a request arrives, not from before the wait
+        for it, which is up to OP_CHECK_INTERVAL earlier."""
+        _clock = mocker.patch(f"{OTA_CORE_MAIN_MODULE}.time")
+        _clock.monotonic.return_value = 100.0
+        _release = threading.Event()
+        mocker.patch.object(
+            self.ota_client, "client_update", side_effect=lambda _: _release.wait(10)
+        )
+        _update = mocker.patch.object(self.ota_client, "update")
+        _hold = ota_core._main.HOLD_REQ_HANDLING_ON_ACK_CLIENT_UPDATE_REQUEST
+
+        def _get(timeout: float):
+            if req_queue.get.call_count == 1:
+                return self._request(ClientUpdateRequestV2, "client-update")
+            if req_queue.get.call_count == 2:
+                # the update arrives at the end of the wait, just after the hold
+                _clock.monotonic.return_value = 100.0 + _hold + 0.5
+                return self._request(UpdateRequestV2, "update")
+            raise _StopMainLoop
+
+        req_queue = mocker.MagicMock()
+        req_queue.get.side_effect = _get
+        resp_queue = mocker.MagicMock()
+
+        try:
+            with pytest.raises(_StopMainLoop):
+                self.ota_client.main(req_queue=req_queue, resp_queue=resp_queue)
+        finally:
+            _release.set()
+            self._join_executors()
+
+        assert [
+            _call.args[0].res for _call in resp_queue.put_nowait.call_args_list
+        ] == [IPCResEnum.ACCEPT, IPCResEnum.ACCEPT]
+        assert _update.call_args.args[0].session_id == "update"
 
     def test_update_upper_otaproxy_unreachable(self, mocker: pytest_mock.MockerFixture):
         mocker.patch.object(type(self.ota_client._metrics), "publish")
