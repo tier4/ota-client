@@ -137,8 +137,8 @@ class OTAUpdaterBase(OTAUpdateInitializer):
         )
         self._metrics.use_inplace_mode = use_inplace_mode
 
-        # the standby slot is written from here on: what it held stops being
-        # reported before pre_update drops its record
+        # the standby slot is written from here on: what it held is reported as
+        # unknown (queued) before pre_update drops its record
         self._status_report_queue.put_nowait(
             StatusReport(payload=SetStandbyImageIdReport(), session_id=self.session_id)
         )

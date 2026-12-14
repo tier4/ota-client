@@ -86,8 +86,9 @@ class TestECUStatusStorage:
                     ota_status=_internal_types.OTAStatus.SUCCESS,
                     firmware_version="123.x",
                     failure_type=_internal_types.FailureType.NO_FAILURE,
+                    standby_image_id="image-0",
                 ),
-                # sub ECU's status report
+                # sub ECU's status report; p2's otaclient reports no standby image
                 [
                     api_types.StatusResponse(
                         available_ecu_ids=["p1"],
@@ -97,6 +98,7 @@ class TestECUStatusStorage:
                                 ota_status=api_types.StatusOta.SUCCESS,
                                 firmware_version="123.x",
                                 failure_type=api_types.FailureType.NO_FAILURE,
+                                standby_image_id="image-1",
                             )
                         ],
                     ),
@@ -122,12 +124,14 @@ class TestECUStatusStorage:
                             failure_type=api_types.FailureType.NO_FAILURE,
                             firmware_version="123.x",
                             otaclient_version=__version__,
+                            standby_image_id="image-0",
                         ),
                         api_types.StatusResponseEcuV2(
                             ecu_id="p1",
                             ota_status=api_types.StatusOta.SUCCESS,
                             failure_type=api_types.FailureType.NO_FAILURE,
                             firmware_version="123.x",
+                            standby_image_id="image-1",
                         ),
                         api_types.StatusResponseEcuV2(
                             ecu_id="p2",

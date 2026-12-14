@@ -29,7 +29,6 @@ from otaclient.boot_control._ota_config_files import OTAConfigFiles
 from otaclient.boot_control._ota_status_control import OTAStatusFilesControl
 from otaclient.boot_control._slot_mnt_helper import SlotMountHelper
 from otaclient.boot_control.protocol import OverlayBootControllerProtocol
-from otaclient.configs.cfg import cfg
 
 
 def _make_concrete_boot_controller_cls(mocker: MockerFixture):
@@ -208,16 +207,27 @@ class TestBootControllerBase:
         assert controller.post_update_ota_config_files == OTAConfigFiles()
 
     @pytest.mark.parametrize(
-        "current_detail, expected",
+        "from_image, current_detail, expected",
         [
-            pytest.param(VersionDetail(image_id="image-a"), "image-a", id="known"),
-            pytest.param(None, "", id="unknown"),
+            pytest.param(
+                VersionDetail(image_id="image-of-the-build"),
+                VersionDetail(release_name="params", image_id="overlay-image"),
+                "image-of-the-build",
+                id="the_images_own_not_an_overlays",
+            ),
+            pytest.param(
+                None, VersionDetail(image_id="image-a"), "image-a", id="recorded"
+            ),
+            pytest.param(None, None, "", id="unknown"),
         ],
     )
     def test_post_update_records_the_current_image_on_standby(
-        self, controller, current_detail, expected
+        self, controller, mocker: MockerFixture, from_image, current_detail, expected
     ):
         """The current slot is the updated slot's standby once it runs."""
+        mocker.patch.object(
+            _image_version_file, "load_image_version_detail", return_value=from_image
+        )
         controller._ota_status_control.load_active_slot_version_detail.return_value = (
             current_detail
         )
@@ -227,6 +237,19 @@ class TestBootControllerBase:
         controller._ota_status_control.record_current_image_on_standby.assert_called_once_with(
             expected
         )
+
+    def test_post_update_with_the_current_image_not_readable(self, controller):
+        """Not knowing the image is no reason to fail the update: nothing recorded."""
+        controller._ota_status_control.load_active_slot_version_detail.side_effect = (
+            OSError("unreadable")
+        )
+
+        controller.post_update(update_version="2.0.0")
+
+        controller._ota_status_control.record_current_image_on_standby.assert_called_once_with(
+            ""
+        )
+        assert controller.post_update_platform_called is True
 
     def test_post_update_with_ota_config_files(self, controller):
         _ota_config_files = OTAConfigFiles(ecu_info="ecu_id: autoware\n")
@@ -344,9 +367,12 @@ class TestBootControllerBase:
             )
             return _ctrl
 
+        # the update that wrote slot a, from slot b, which held image-0 then
+        _from_b = _on("b", "a")._ota_status_control
+        _from_b.post_update_standby(version="1.0.0")
+        _from_b.record_current_image_on_standby("image-0")
+
         on_a = _on("a", "b")
-        # what the update that wrote slot a left there: the image slot b held then
-        (_dirs["a"] / cfg.OTA_STANDBY_IMAGE_ID_FNAME).write_text("image-0")
         assert on_a.load_standby_image_id() == "image-0"
 
         on_a.pre_update(standby_as_ref=False, erase_standby=True)

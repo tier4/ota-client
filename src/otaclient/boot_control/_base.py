@@ -24,7 +24,7 @@ from otaclient import errors as ota_errors
 from otaclient._types import FailureType, OTAStatus, VersionDetail
 from otaclient_common import _env, cmdhelper
 
-from ._image_version_file import resolve_active_slot_version_detail
+from ._image_version_file import resolve_active_slot_version_detail, slot_image_id
 from ._ota_config_files import OTAConfigFiles
 from ._ota_status_control import OTAStatusFilesControl
 from ._slot_mnt_helper import SlotMountHelper
@@ -118,23 +118,17 @@ class BootControllerBase(ABC):
     def load_standby_image_id(self) -> str:
         """The image ID of what the standby slot holds, from the current slot's record.
 
-        The standby slot's own records are inside the standby slot, which is not
-            mounted here. The update that wrote the current slot recorded instead the
-            image of the slot it ran from: that slot is the standby now, and the update
-            left it as it was. "" when nothing is recorded: the current slot was
-            written by an otaclient older than this record, or an update has started
-            writing the standby slot since (see pre_update).
+        The update that wrote the current slot recorded there the image of the slot
+            it ran from (`slot_image_id`): that slot is the standby now, and the update
+            left it as it was. The standby slot's own records are not read: on Jetson
+            and Raspberry Pi they are inside the standby slot, which is not mounted
+            here, and on every file-based layout they say what was requested for the
+            slot, not what its image is. "" when nothing is recorded (the current slot
+            was written by an otaclient older than this record), and when the record
+            is not of the last switch to this slot, or an update has started from it
+            since (see `load_recorded_standby_image_id`).
         """
         return self._ota_status_control.load_recorded_standby_image_id()
-
-    def _load_current_image_id(self) -> str:
-        """The image ID of the running slot, "" when it is not known."""
-        try:
-            _detail = self.load_version_detail()
-        except Exception as e:
-            logger.warning(f"failed to load the current slot's image ID: {e!r}")
-            return ""
-        return _detail.image_id if _detail else ""
 
     def get_booted_ota_status(self) -> OTAStatus:
         """Get the ota_status loaded from status file during otaclient starts up."""
@@ -248,7 +242,7 @@ class BootControllerBase(ABC):
                 version_detail=version_detail,
             )
             self._ota_status_control.record_current_image_on_standby(
-                self._load_current_image_id()
+                slot_image_id(self)
             )
 
             # Step 2: Platform-specific operations (fstab, boot config, firmware, etc.)

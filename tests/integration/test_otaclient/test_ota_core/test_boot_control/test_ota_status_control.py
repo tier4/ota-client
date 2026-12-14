@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 from functools import partial
 from pathlib import Path
@@ -469,13 +470,11 @@ class TestOTAStatusFilesControl:
         status_control = self._make_status_control()
         assert status_control.load_recorded_standby_image_id() == ""
 
+        status_control.post_update_standby(version="v")
         status_control.record_current_image_on_standby("image-a")
         assert (
-            read_str_from_file(
-                self.slot_b_ota_status_dir / otaclient_cfg.OTA_STANDBY_IMAGE_ID_FNAME
-            )
-            == "image-a"
-        )
+            self.slot_b_ota_status_dir / otaclient_cfg.OTA_STANDBY_IMAGE_ID_FNAME
+        ).is_file()
         # the current slot's own record is another file
         assert status_control.load_recorded_standby_image_id() == ""
 
@@ -492,6 +491,72 @@ class TestOTAStatusFilesControl:
         assert on_slot_b.load_recorded_standby_image_id() == ""
         # nothing to remove is not an error
         on_slot_b.remove_recorded_standby_image_id()
+
+    def _switched_to_slot_b_with_record(self, image_id: str) -> OTAStatusFilesControl:
+        """slot_a wrote slot_b, recording `image_id` for it; slot_b runs now."""
+        self._make_status_control().post_update_standby(version="v")
+        self._make_status_control().record_current_image_on_standby(image_id)
+        return self._make_status_control(
+            active_slot=self.slot_b,
+            standby_slot=self.slot_a,
+            current_ota_status_dir=self.slot_b_ota_status_dir,
+            standby_ota_status_dir=self.slot_a_ota_status_dir,
+        )
+
+    def test_the_record_is_not_read_once_an_update_starts_from_the_slot(self):
+        """An otaclient that does not know the record (an older one) leaves it, but
+        points slot_in_use at the standby, as every otaclient's pre_update does."""
+        on_slot_b = self._switched_to_slot_b_with_record("image-a")
+        assert on_slot_b.load_recorded_standby_image_id() == "image-a"
+
+        on_slot_b.pre_update_current()
+
+        assert on_slot_b.load_recorded_standby_image_id() == ""
+
+    def test_a_record_made_before_the_last_switch_to_the_slot_is_not_read(self):
+        """A record left from an earlier switch to slot_b; an otaclient that does not
+        know it switched to slot_b again since (its post_update rewrote slot_in_use)."""
+        on_slot_b = self._switched_to_slot_b_with_record("image-a")
+
+        self._make_status_control().post_update_standby(version="v2")
+
+        assert on_slot_b.load_recorded_standby_image_id() == ""
+
+    @pytest.mark.parametrize(
+        "content",
+        (
+            pytest.param("image-a", id="not_json"),
+            pytest.param('{"image_id": "image-a"}', id="not_bound"),
+        ),
+    )
+    def test_a_record_that_cannot_be_read_is_not_read(self, content: str):
+        on_slot_b = self._switched_to_slot_b_with_record("image-a")
+        write_str_to_file_atomic(
+            self.slot_b_ota_status_dir / otaclient_cfg.OTA_STANDBY_IMAGE_ID_FNAME,
+            content,
+        )
+
+        assert on_slot_b.load_recorded_standby_image_id() == ""
+
+    def test_standby_version_detail_written_with_version(self):
+        status_control = self._make_status_control()
+        assert status_control.standby_version_detail_written_with_version() is False
+
+        status_control.post_update_standby(
+            version="v1", version_detail=VersionDetail(image_id="image-1")
+        )
+        assert status_control.standby_version_detail_written_with_version() is True
+
+        # a day later, an older otaclient writes slot_b for a request that named no
+        #   release: the detail before stays
+        _detail = self.slot_b_ota_status_dir / otaclient_cfg.OTA_VERSION_DETAIL_FNAME
+        _a_day_ago = _detail.stat().st_mtime - 86400
+        os.utime(_detail, (_a_day_ago, _a_day_ago))
+        status_control.post_update_standby(version="v2")
+        assert status_control.load_standby_slot_version_detail() == VersionDetail(
+            image_id="image-1"
+        )
+        assert status_control.standby_version_detail_written_with_version() is False
 
     def test_record_current_image_on_standby_unknown(self):
         """An image not known removes what an earlier write left in the standby slot."""

@@ -482,7 +482,9 @@ class TestSwitchingBoot:
         (_dir / "status").write_text(OTAStatus.FAILURE.name)
         (_dir / "slot_in_use").write_text("rootfs_b")
         an_update_was_staged_in(tmp_path, "boot-0")
-        _dpi = FakeDPI(resume_error=DPIError("the DPI did not finish resume within 1800s"))
+        _dpi = FakeDPI(
+            resume_error=DPIError("the DPI did not finish resume within 1800s")
+        )
 
         _ctrl = make_controller(tmp_path, _dpi)
 
@@ -971,9 +973,51 @@ class TestTheVersionDetailReported:
 
 
 class TestTheStandbyImageId:
-    """The image the standby slot holds, the base an image delta is applied on: from
-    the record otaclient made when it wrote the slot, and only while that record is
-    still about what the slot holds."""
+    """The image the standby slot holds, what a vendor package delta is applied on:
+    recorded when an update leaves a slot, else from the record otaclient made when it
+    wrote the standby, and only while that record is still about what the slot holds."""
+
+    @pytest.fixture(autouse=True)
+    def running_image(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """The running image's root: no version file, unless a test writes one."""
+        _root = tmp_path / "running_image"
+        _root.mkdir()
+        monkeypatch.setattr(
+            otaclient_env, "get_dynamic_client_chroot_path", lambda: str(_root)
+        )
+        return _root
+
+    @staticmethod
+    def build_wrote(root: Path, image_id: str) -> None:
+        _fpath = root / "usr/share/ota/version.json"
+        _fpath.parent.mkdir(parents=True, exist_ok=True)
+        _fpath.write_text(f'{{"schema_version": 1, "image_id": "{image_id}"}}')
+
+    @staticmethod
+    def update_to_c(ctrl: PartitionImageBootController) -> None:
+        ctrl.pre_update(standby_as_ref=False, erase_standby=True)
+        ctrl.post_update(
+            "3.0.0",
+            version_detail=VersionDetail(
+                release_name="3.0.0", release_id="rid-3", image_id="image-c"
+            ),
+        )
+
+    @staticmethod
+    def on_rootfs_b(state_dir: Path) -> PartitionImageBootController:
+        """Rebooted into the staged slot, and committed."""
+        return make_controller(
+            state_dir,
+            FakeDPI(
+                layout=SlotLayout(
+                    active_slot="rootfs_b",
+                    standby_slot="rootfs_a",
+                    active_dev="/dev/sda4",
+                    standby_dev="/dev/sda3",
+                    platform="grub",
+                )
+            ),
+        )
 
     @staticmethod
     def record(
@@ -1013,6 +1057,18 @@ class TestTheStandbyImageId:
 
         assert _ctrl.load_standby_image_id() == ""
 
+    def test_a_detail_left_by_an_older_otaclient_is_not_the_slots(self, tmp_path: Path):
+        """An older otaclient wrote the slot to the end for a request that named no
+        release, and left the version detail of the image it overwrote: the detail
+        is older than the version recorded with the write."""
+        self.record(tmp_path, "rootfs_b", version="3.0.0", image_id="overwritten")
+        _detail = status_dir(tmp_path, "rootfs_b") / "version_detail"
+        _a_week_before = _detail.stat().st_mtime - 7 * 86400
+        os.utime(_detail, (_a_week_before, _a_week_before))
+        _ctrl = make_controller(tmp_path)
+
+        assert _ctrl.load_standby_image_id() == ""
+
     def test_it_is_forgotten_before_the_dpi_writes_the_slot(
         self, tmp_path: Path, this_boot
     ):
@@ -1035,31 +1091,64 @@ class TestTheStandbyImageId:
         self.record(tmp_path, "rootfs_a", version="2.9.0", image_id="image-a")
         self.record(tmp_path, "rootfs_b", version="2.8.0", image_id="image-b")
         _ctrl = make_controller(tmp_path)
-        _ctrl.pre_update(standby_as_ref=False, erase_standby=True)
-        _ctrl.post_update(
-            "3.0.0",
-            version_detail=VersionDetail(
-                release_name="3.0.0", release_id="rid-3", image_id="image-c"
-            ),
-        )
+        self.update_to_c(_ctrl)
         assert _ctrl.load_standby_image_id() == "image-c", "what the write left there"
 
         this_boot("boot-2")  # rebooted into the staged slot
-        _after = make_controller(
-            tmp_path,
-            FakeDPI(
-                layout=SlotLayout(
-                    active_slot="rootfs_b",
-                    standby_slot="rootfs_a",
-                    active_dev="/dev/sda4",
-                    standby_dev="/dev/sda3",
-                    platform="grub",
-                )
-            ),
-        )
+        _after = self.on_rootfs_b(tmp_path)
 
         assert _after.get_booted_ota_status() == OTAStatus.SUCCESS
         assert _after.load_standby_image_id() == "image-a"
+
+    def test_it_is_the_images_own_id(
+        self, tmp_path: Path, this_boot, running_image: Path
+    ):
+        """What the version file of the image the ECU ran names, not what the record
+        of the slot says was requested."""
+        self.build_wrote(running_image, "image-a-of-the-build")
+        self.record(tmp_path, "rootfs_a", version="2.9.0", image_id="image-a")
+        self.update_to_c(make_controller(tmp_path))
+
+        this_boot("boot-2")
+        assert self.on_rootfs_b(tmp_path).load_standby_image_id() == (
+            "image-a-of-the-build"
+        )
+
+    def test_an_overlay_on_the_slot_left_is_not_its_image(
+        self, tmp_path: Path, this_boot, running_image: Path
+    ):
+        """A parameter set was applied over image-a: the slot records the overlay's
+        release (the overlay image), and its root filesystem still holds image-a."""
+        self.build_wrote(running_image, "image-a")
+        self.record(tmp_path, "rootfs_a", version="2.9.0", image_id="image-a")
+        _ctrl = make_controller(tmp_path)
+        _ctrl.on_overlay_applied(
+            version="p-1",
+            version_detail=VersionDetail(
+                release_name="params", release_id="rid-p", image_id="overlay-image"
+            ),
+        )
+        self.update_to_c(_ctrl)
+
+        this_boot("boot-2")
+        assert self.on_rootfs_b(tmp_path).load_standby_image_id() == "image-a"
+
+    def test_a_trial_boot_not_committed_leaves_the_image_written(
+        self, tmp_path: Path, this_boot
+    ):
+        """Back on the slot the update ran from: the standby holds what was written,
+        to the end, and the slot's own record of the standby went at pre_update."""
+        self.record(tmp_path, "rootfs_a", version="2.9.0", image_id="image-a")
+        self.record(tmp_path, "rootfs_b", version="2.8.0", image_id="image-b")
+        self.update_to_c(make_controller(tmp_path))
+
+        this_boot("boot-2")
+        _back = make_controller(
+            tmp_path, FakeDPI(resume_error="booted rootfs_a; the update did not take")
+        )
+
+        assert _back.get_booted_ota_status() == OTAStatus.FAILURE
+        assert _back.load_standby_image_id() == "image-c"
 
 
 class TestWhereTheStateGoes:

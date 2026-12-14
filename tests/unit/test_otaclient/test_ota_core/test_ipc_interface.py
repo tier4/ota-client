@@ -604,6 +604,8 @@ class TestOTAClient:
         [
             pytest.param("image-b", ["image-b"], id="recorded"),
             pytest.param("", [""], id="unknown"),
+            pytest.param("image-b\nE999: forged", [""], id="no_image_id"),
+            pytest.param("x" * 257, [""], id="too_long"),
             pytest.param(PermissionError(), [], id="unreadable"),
         ],
     )

@@ -68,7 +68,7 @@ from otaclient._utils import (
     wait_and_log,
 )
 from otaclient.boot_control import get_boot_controller
-from otaclient.boot_control._image_version_file import running_image_id
+from otaclient.boot_control._image_version_file import IMAGE_ID_RE, running_image_id
 from otaclient.boot_control.protocol import (
     OverlayBootControllerProtocol,
     PartitionLayoutBootControllerProtocol,
@@ -406,9 +406,17 @@ class OTAClient:
 
     def _report_standby_image_id(self) -> None:
         """Report the image the standby slot holds, as otaclient recorded it: on a
-        partition-based layout, the base an image delta is applied on."""
+        partition-based layout, what a vendor package delta is applied on. Let through
+        as the version file's image ID is (`IMAGE_ID_RE`): the record names what a
+        request named, and it goes into the logs and the status API as it is."""
         try:
             _image_id = self.boot_controller.load_standby_image_id()
+            if _image_id and not IMAGE_ID_RE.fullmatch(_image_id):
+                logger.warning(
+                    "the standby slot's image is recorded as no image ID: "
+                    f"{_image_id!r:.80}"
+                )
+                _image_id = ""
         except Exception as e:  # never let it stop otaclient from starting
             logger.warning(f"failed to load the standby slot's image ID: {e!r}")
             return
