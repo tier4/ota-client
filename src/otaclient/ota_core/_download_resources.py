@@ -606,34 +606,39 @@ class DownloadHelperForOTAImageV1(_BaseDownloadHelper):
 
         resource, prepare_resource_gen = _rst_helper.prepare_resource_at_thread(_digest)
         _res = DownloadResult(download_size=resource.size)
-        for _resource_dl_info in prepare_resource_gen:
-            _blob_save_dst = _resource_dl_info.save_dst
-            # compressed resource, try to decompress during downloading
-            if _resource_dl_info.compression_alg:
-                assert _resource_dl_info.compressed_origin_digest
-                _this_res = downloader.download(
-                    url=urljoin(_base_url, _resource_dl_info.digest.hex()),
-                    dst=_blob_save_dst,
-                    size=_resource_dl_info.compressed_origin_size,
-                    compression_alg=_resource_dl_info.compression_alg,
-                    digest=_resource_dl_info.compressed_origin_digest.hex(),
-                )
-            else:
-                # NOTE: the compressed blob above is decompressed as it arrives, so
-                #   there is no byte offset in it to continue from (and its cache key
-                #   at otaproxy and in an external cache stays as it is); a large one
-                #   is sliced, and its slices are uncompressed blobs, continued here.
-                _this_res = self._download_blob(
-                    downloader,
-                    url=urljoin(_base_url, _resource_dl_info.digest.hex()),
-                    digest=_resource_dl_info.digest,
-                    size=_resource_dl_info.size,
-                    save_dst=_blob_save_dst,
-                    _partials=_partials,
-                )
+        # A download that raises leaves the generator suspended half way, still holding
+        #   what it took (the lock of the bundle it is preparing). Close it here: left
+        #   to be finalized, it lives for as long as anything refers to the failed
+        #   attempt, and until then every retry waits for that lock and fails.
+        with contextlib.closing(prepare_resource_gen):
+            for _resource_dl_info in prepare_resource_gen:
+                _blob_save_dst = _resource_dl_info.save_dst
+                # compressed resource, try to decompress during downloading
+                if _resource_dl_info.compression_alg:
+                    assert _resource_dl_info.compressed_origin_digest
+                    _this_res = downloader.download(
+                        url=urljoin(_base_url, _resource_dl_info.digest.hex()),
+                        dst=_blob_save_dst,
+                        size=_resource_dl_info.compressed_origin_size,
+                        compression_alg=_resource_dl_info.compression_alg,
+                        digest=_resource_dl_info.compressed_origin_digest.hex(),
+                    )
+                else:
+                    # NOTE: the compressed blob above is decompressed as it arrives, so
+                    #   there is no byte offset in it to continue from (and its cache key
+                    #   at otaproxy and in an external cache stays as it is); a large one
+                    #   is sliced, and its slices are uncompressed blobs, continued here.
+                    _this_res = self._download_blob(
+                        downloader,
+                        url=urljoin(_base_url, _resource_dl_info.digest.hex()),
+                        digest=_resource_dl_info.digest,
+                        size=_resource_dl_info.size,
+                        save_dst=_blob_save_dst,
+                        _partials=_partials,
+                    )
 
-            _res.retry_count += _this_res.retry_count
-            _res.traffic_on_wire += _this_res.traffic_on_wire
+                _res.retry_count += _this_res.retry_count
+                _res.traffic_on_wire += _this_res.traffic_on_wire
         # after all the blobs are prepare, the `prepare_resource_at_thread` method will
         #   rebuild the requested origin blob.
         return _res

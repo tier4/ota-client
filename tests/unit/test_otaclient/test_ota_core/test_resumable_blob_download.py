@@ -217,7 +217,8 @@ class TestWhichBlobsAreResumed:
         _rst_helper = MagicMock()
         _rst_helper.prepare_resource_at_thread.return_value = (
             MagicMock(size=_info.size),
-            iter([_info]),
+            # a generator, as PrepareResourceHelper gives one: it is closed after use
+            (_i for _i in (_info,)),
         )
         return helper._download_single_resource_at_thread(
             b"\x0b" * 32,
