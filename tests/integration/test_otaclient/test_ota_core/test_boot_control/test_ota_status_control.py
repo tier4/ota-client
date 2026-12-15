@@ -305,6 +305,40 @@ class TestOTAStatusFilesControl:
         # The status file should be set to ABORTED
         assert read_str_from_file(self.slot_a_status_file) == OTAStatus.ABORTED
 
+    def test_on_abort_points_slot_in_use_back_to_active_slot(
+        self, caplog: pytest.LogCaptureFixture
+    ):
+        """pre_update points slot_in_use at the standby slot; an abort comes before
+        any switch, so it points it back, and no failed switch is reported at the
+        following startups."""
+        # ------ setup ------ #
+        write_str_to_file_atomic(self.slot_a_status_file, OTAStatus.SUCCESS)
+        write_str_to_file_atomic(self.slot_a_slot_in_use_file, self.slot_a)
+        status_control = self._make_status_control()
+        status_control.pre_update_current()
+        assert read_str_from_file(self.slot_a_slot_in_use_file) == self.slot_b
+
+        # ------ execution ------ #
+        status_control.on_abort()
+
+        # ------ assertion ------ #
+        assert read_str_from_file(self.slot_a_status_file) == OTAStatus.ABORTED
+        assert read_str_from_file(self.slot_a_slot_in_use_file) == self.slot_a
+
+        with caplog.at_level(logging.ERROR):
+            self._make_status_control()
+            self._make_status_control()
+        assert "boot into old slot" not in caplog.text
+
+    def test_on_abort_keeps_the_standby_image_record_when_slot_in_use_unchanged(self):
+        """An abort before pre_update rewrote slot_in_use (an overlay update does not
+        rewrite it) leaves slot_in_use, and so the standby slot's image record, as is."""
+        on_slot_b = self._switched_to_slot_b_with_record("image-a")
+
+        on_slot_b.on_abort()
+
+        assert on_slot_b.load_recorded_standby_image_id() == "image-a"
+
     def test_aborted_status_reported_once_then_initialized(self):
         """ABORTED is reported at the first startup after the abort only. INITIALIZED
         is persisted so that the following startups, and otaclient < v3.14.0 which
