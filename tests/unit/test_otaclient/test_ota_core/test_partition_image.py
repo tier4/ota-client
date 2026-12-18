@@ -59,6 +59,7 @@ from ota_image_libs.v1.partition_image.schema import (
     DeliveryMode,
     FirmwareEntry,
     FirmwarePackageDescriptor,
+    PackageDeltaDescriptor,
     PartitionAction,
     PartitionDeltaDescriptor,
     PartitionEntry,
@@ -239,6 +240,77 @@ def dupkg_payload() -> PartitionImageConfig:
             "vnd.tier4.ota.image.blobs-size": len(DUPKG_BYTES),
         },
     )
+
+
+PACKAGE_BYTES = b"a vendor package, zstd-compressed, as the image build published it"
+PACKAGE_DIGEST = sha256(PACKAGE_BYTES).hexdigest()
+PACKAGE_DECODED_SIZE = 38 << 30
+PACKAGE_DELTA_BYTES = b"a block diff that rebuilds the package from the running rootfs"
+PACKAGE_DELTA_DIGEST = sha256(PACKAGE_DELTA_BYTES).hexdigest()
+PACKAGE_SOURCE_SIZE = 36 << 30
+"""How many of the running rootfs's bytes the package delta is built from."""
+
+
+def package_delta_against(
+    source: str, *, role: str = "rootfs"
+) -> PackageDeltaDescriptor:
+    """The vendor package as a block diff against the first `PACKAGE_SOURCE_SIZE`
+    bytes of the running slot's partition of `role`, named by digest."""
+    return PackageDeltaDescriptor(
+        mediaType=PARTITION_DELTA_MEDIA,
+        digest=f"sha256:{PACKAGE_DELTA_DIGEST}",
+        size=len(PACKAGE_DELTA_BYTES),
+        annotations={
+            "vnd.tier4.ota.partition-image.delta.algorithm": DELTA_ALGORITHM_BLOCK_DIFF,
+            "vnd.tier4.ota.partition-image.delta.source-digest": f"sha256:{source}",
+            "vnd.tier4.ota.partition-image.delta.source-size": PACKAGE_SOURCE_SIZE,
+            "vnd.tier4.ota.partition-image.delta.source-role": role,
+        },
+    )
+
+
+def vendor_package_payload(
+    *, package_delta: PackageDeltaDescriptor | None = None
+) -> PartitionImageConfig:
+    """A vendor-package payload. With `package_delta` it is the delta image of it:
+    the package is still described, as what the delta rebuilds, and the delta is
+    shipped in its place."""
+    _shipped = PACKAGE_DELTA_BYTES if package_delta is not None else PACKAGE_BYTES
+    return PartitionImageConfig(
+        architecture="arm64",
+        image_version="2.9.0",
+        delivery=DeliveryMode.vendor_package,
+        partitions=[
+            vendor_written("rootfs"),
+            vendor_written("boot"),
+            PartitionEntry(name="identity", action=PartitionAction.keep),
+            PartitionEntry(name="optdata", action=PartitionAction.keep),
+        ],
+        package=VendorPackageZstdDescriptor(
+            mediaType=VENDOR_PACKAGE_ZSTD_MEDIA,
+            digest=f"sha256:{PACKAGE_DIGEST}",
+            size=len(PACKAGE_BYTES),
+            annotations={
+                "vnd.tier4.ota.partition-image.uncompressed.digest": f"sha256:{'7' * 64}",
+                "vnd.tier4.ota.partition-image.uncompressed.size": PACKAGE_DECODED_SIZE,
+            },
+        ),
+        package_delta=package_delta,
+        labels={
+            "vnd.tier4.image.base-image": "vendor-os:1.0",
+            "vnd.tier4.ota.image.blobs-count": 1,
+            "vnd.tier4.ota.image.blobs-size": len(_shipped),
+        },
+    )
+
+
+def serve_the_package_and_its_delta(root: Path, payload: PartitionImageConfig):
+    """`serve_an_image` with the package's and the delta's own bytes in place: both
+    on the server, whichever of them the payload ships."""
+    (root / RESOURCE_DIR).mkdir(parents=True)
+    (root / RESOURCE_DIR / PACKAGE_DIGEST).write_bytes(PACKAGE_BYTES)
+    (root / RESOURCE_DIR / PACKAGE_DELTA_DIGEST).write_bytes(PACKAGE_DELTA_BYTES)
+    return serve_an_image(root, payload)
 
 
 def data_image(
@@ -783,6 +855,88 @@ class TestPlan:
             "the vendor package",
         ]
 
+    def test_a_vendor_package_without_a_delta_asks_the_device_nothing(
+        self, tmp_path: Path
+    ):
+        """The full package is fetched as it always was: nothing the device holds
+        goes into it, so nothing is asked of it."""
+        _installer = FakeInstaller()
+        _updater = make_updater(tmp_path, installer=_installer)
+        _updater.image_config = vendor_package_payload()
+
+        _plan = _updater.plan()
+
+        assert [_b.what for _b in _plan.blobs] == ["the vendor package"]
+        assert [_b.digest_hex for _b in _plan.blobs] == [PACKAGE_DIGEST]
+        assert _installer.asked == []
+
+    def test_a_package_delta_that_fits_is_fetched_in_place_of_the_package(
+        self, tmp_path: Path
+    ):
+        """The running slot's rootfs holds the bytes the delta is built from: the
+        delta is all that is fetched of the package, and the installer was asked
+        for the digest of exactly as many bytes as the delta names."""
+        _installer = FakeInstaller()
+        _updater = make_updater(tmp_path, installer=_installer)
+        _updater.image_config = vendor_package_payload(
+            package_delta=package_delta_against(ON_DEVICE)
+        )
+
+        _plan = _updater.plan()
+
+        assert [_b.what for _b in _plan.blobs] == ["the vendor package delta"]
+        assert [_b.digest_hex for _b in _plan.blobs] == [PACKAGE_DELTA_DIGEST]
+        assert _plan.total_size == len(PACKAGE_DELTA_BYTES)
+        assert _installer.asked == [(PACKAGE_SOURCE_SIZE, None)]
+
+    def test_a_package_delta_that_does_not_fit_is_refused_as_such(self, tmp_path: Path):
+        """Not the package instead, which the payload does not ship: a refusal of
+        its own, recoverable, that the caller sends the full image on."""
+        _updater = make_updater(tmp_path)
+        _updater.image_config = vendor_package_payload(
+            package_delta=package_delta_against(SOMETHING_ELSE)
+        )
+
+        with pytest.raises(
+            ota_errors.DeltaNotApplicable,
+            match=f"vendor package delta is built from sha256:{SOMETHING_ELSE[:12]}",
+        ) as _exc_info:
+            _updater.plan()
+
+        assert _exc_info.value.failure_errcode_str == "E465"
+        assert _exc_info.value.failure_type is FailureType.RECOVERABLE
+
+    def test_a_package_delta_the_installer_cannot_check_is_refused(
+        self, tmp_path: Path
+    ):
+        """No answer is not "it fits", for the package as for a partition."""
+        _updater = make_updater(tmp_path, FakeInstaller(digest_error=True))
+        _updater.image_config = vendor_package_payload(
+            package_delta=package_delta_against(ON_DEVICE)
+        )
+
+        with pytest.raises(ota_errors.DeltaNotApplicable, match="cannot tell"):
+            _updater.plan()
+
+    def test_a_package_delta_from_another_partition_is_refused_unasked(
+        self, tmp_path: Path
+    ):
+        """The installer hashes the rootfs when asked for a source: for a delta built
+        from another partition its answer would be of other bytes, so it is not
+        asked, and the delta is refused."""
+        _installer = FakeInstaller()
+        _updater = make_updater(tmp_path, installer=_installer)
+        _updater.image_config = vendor_package_payload(
+            package_delta=package_delta_against(ON_DEVICE, role="boot")
+        )
+
+        with pytest.raises(
+            ota_errors.DeltaNotApplicable, match="built from the boot partition"
+        ):
+            _updater.plan()
+
+        assert _installer.asked == []
+
     @pytest.mark.parametrize(
         "payload",
         [
@@ -798,8 +952,9 @@ class TestPlan:
                 data_images=(data_image(),),
                 firmware=firmware(),
             ),
+            vendor_package_payload(package_delta=package_delta_against(ON_DEVICE)),
         ],
-        ids=["direct", "direct-with-deltas", "vendor-package"],
+        ids=["direct", "direct-with-deltas", "vendor-package", "vendor-package-delta"],
     )
     def test_the_plan_is_what_the_payload_ships(self, tmp_path: Path, payload):
         """The config lists the blobs a payload ships; the plan fetches exactly
@@ -1431,6 +1586,93 @@ class TestExecute:
             and _r.operation is UpdateProgressReport.Type.APPLY_DELTA
         )
         assert _written == DUPKG_DECODED_SIZE
+
+    def test_a_package_delta_is_all_that_is_downloaded_of_the_package(
+        self, tmp_path: Path, pool, server, index_verified_from, no_wait_before_reboot
+    ):
+        """The running rootfs holds the delta's source: the delta is downloaded and
+        staged in place of the package, beside the index and the config that
+        describe both, which is what the installer rebuilds the package from. The
+        package itself is never asked for, though the server has it; the install's
+        percent is still reported against the package, decoded: what is written."""
+        _served, (_manifest, _config_digest) = serve_the_package_and_its_delta(
+            tmp_path / "served",
+            vendor_package_payload(package_delta=package_delta_against(ON_DEVICE)),
+        )
+        _server = server(_served)
+        index_verified_from(_served)
+        _installer = FakeInstaller()
+        _updater = make_full_updater(tmp_path, pool=pool, installer=_installer)
+
+        _updater.execute()
+
+        assert _installer.asked == [(PACKAGE_SOURCE_SIZE, None)]
+        assert [_url.rsplit("/", 1)[1] for _url, _ in _server.calls] == [
+            _manifest,
+            _config_digest,
+            PACKAGE_DELTA_DIGEST,
+        ]
+        assert _installer.installed is not None
+        assert _installer.installed["package"] == staged_dir(tmp_path) / "image"
+        assert _installer.blobs_seen == sorted(
+            [PACKAGE_DELTA_DIGEST, _manifest, _config_digest]
+        )
+        assert _installer.blob_bytes[PACKAGE_DELTA_DIGEST] == PACKAGE_DELTA_BYTES
+        _boot_controller: FakeBootController = _updater._boot_controller  # type: ignore[assignment]
+        assert _boot_controller.rebooted is True
+
+        _reports = reports(_updater)
+        _meta = [_r for _r in _reports if isinstance(_r, SetUpdateMetaReport)][-1]
+        assert _meta.total_download_files_num == 1
+        assert _meta.total_download_files_size == len(PACKAGE_DELTA_BYTES)
+        _written = sum(
+            _r.processed_file_size
+            for _r in _reports
+            if isinstance(_r, UpdateProgressReport)
+            and _r.operation is UpdateProgressReport.Type.APPLY_DELTA
+        )
+        assert _written == PACKAGE_DECODED_SIZE
+
+    def test_a_package_delta_that_does_not_fit_downloads_nothing_of_the_payload(
+        self, tmp_path: Path, pool, server, index_verified_from
+    ):
+        """Refused once the config is read, before any blob of the payload: not the
+        delta, which would not apply, nor the package, which the payload does not
+        ship. The standby slot is not touched, and the failure is the one the caller
+        sends the full image on: recoverable, E465."""
+        _served, (_manifest, _config_digest) = serve_the_package_and_its_delta(
+            tmp_path / "served",
+            vendor_package_payload(package_delta=package_delta_against(ON_DEVICE)),
+        )
+        _server = server(_served)
+        index_verified_from(_served)
+        _installer = FakeInstaller(on_device=SOMETHING_ELSE)
+        _updater = make_full_updater(tmp_path, pool=pool, installer=_installer)
+
+        with pytest.raises(ota_errors.DeltaNotApplicable) as _exc_info:
+            _updater.execute()
+
+        assert _exc_info.value.get_failure_reason().startswith(
+            "E465: delta does not fit this ECU, nothing is changed; cause: "
+            "the vendor package delta is built from "
+        )
+        assert _exc_info.value.failure_type is FailureType.RECOVERABLE
+        assert [_url.rsplit("/", 1)[1] for _url, _ in _server.calls] == [
+            _manifest,
+            _config_digest,
+        ]
+        _staged_blobs = staged_dir(tmp_path) / "image" / RESOURCE_DIR
+        assert sorted(p.name for p in _staged_blobs.iterdir()) == sorted(
+            [_manifest, _config_digest]
+        )
+        assert _installer.installed is None
+        _boot_controller: FakeBootController = _updater._boot_controller  # type: ignore[assignment]
+        assert _boot_controller.failed is True
+        assert _boot_controller.pre_updated is None
+        assert _boot_controller.rebooted is False
+        assert not [
+            _r for _r in reports(_updater) if isinstance(_r, SetStandbyImageIdReport)
+        ], "the standby slot was not touched: what it holds is still reported"
 
     def test_a_payload_the_installer_refuses_is_a_failed_update(
         self, tmp_path: Path, pool, server, index_verified_from

@@ -417,11 +417,11 @@ class OTAImageNoPayloadForECU(OTAImageInvalid):
 
 
 class DeltaNotApplicable(OTAImageInvalid):
-    """The OTA image ships a delta (of a partition or a data image) that this ECU
-    is not seen to hold the source of: the bytes the delta names are not what the
-    ECU holds, or the ECU cannot tell. Refused before any of the payload's blobs is
-    downloaded, so nothing is changed and the same update as a full image can
-    follow: a full image does not depend on what the ECU holds."""
+    """The OTA image ships a delta (of a partition, a data image or the vendor
+    package) that this ECU is not seen to hold the source of: the bytes the delta
+    names are not what the ECU holds, or the ECU cannot tell. Refused before any of
+    the payload's blobs is downloaded, so nothing is changed and the same update as
+    a full image can follow: a full image does not depend on what the ECU holds."""
 
     failure_errcode: OTAErrorCode = OTAErrorCode.E_DELTA_NOT_APPLICABLE
     failure_description: str = "delta does not fit this ECU, nothing is changed"

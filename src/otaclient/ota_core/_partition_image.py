@@ -25,11 +25,12 @@ control (`PartitionInstallerProtocol`), which owns everything that touches a
 partition.
 
 The saving that file-level deduplication gives the other path comes from somewhere
-else here: a partition may ship a block diff against the exact bytes of the committed
-slot, named by digest. Whether it fits is a question only the device can answer, and
-it is asked of the installer before anything is downloaded: a delta that does not fit
-is a payload this device cannot use, refused as such (`DeltaNotApplicable`) so that
-the same update can be sent as a full image.
+else here: a partition, a data image or a vendor package may ship a block diff against
+the exact bytes of the committed slot (or of the data image's file), named by digest.
+Whether it fits is a question only the device can answer, and it is asked of the
+installer before anything is downloaded: a delta that does not fit is a payload this
+device cannot use, refused as such (`DeltaNotApplicable`) so that the same update can
+be sent as a full image.
 
 What is downloaded is laid out as an unpacked OTA image -- `index.json`, `index.jwt`
 and `blobs/sha256/<digest>` -- because that is what an installer reads: it verifies
@@ -62,6 +63,7 @@ from ota_image_libs.v1.image_manifest.schema import ImageIdentifier
 from ota_image_libs.v1.partition_image.schema import (
     DataImageEntry,
     DeliveryMode,
+    PackageDeltaDescriptor,
     PartitionAction,
     PartitionDeltaDescriptor,
     PartitionEntry,
@@ -85,6 +87,7 @@ from otaclient._status_monitor import (
 from otaclient._types import AbortState, UpdatePhase
 from otaclient._utils import safe_dir_name
 from otaclient.boot_control.protocol import (
+    SOURCE_DIGEST_ROLE,
     BootControllerProtocol,
     PartitionInstallerProtocol,
     PartitionInstallError,
@@ -378,10 +381,11 @@ class PartitionImageUpdater:
 
     def plan(self) -> DownloadPlan:
         """Decide what to fetch: every blob the payload ships, as the config lists
-        them (`payload_descriptors`), with one difference -- a partition or data
-        image that ships a delta is fetched as the delta only after the device has
-        confirmed it holds the bytes it applies to, and refused here otherwise, rather
-        than after a gigabyte of downloading: a delta payload carries no whole image.
+        them (`payload_descriptors`), with one difference -- a partition, data image
+        or vendor package that ships a delta is fetched as the delta only after the
+        device has confirmed it holds the bytes it applies to, and refused here
+        otherwise, rather than after a gigabyte of downloading: a delta payload
+        carries no whole image.
         """
         _config = self.image_config
         if _config is None:
@@ -414,10 +418,7 @@ class PartitionImageUpdater:
                 )
             )
         if _config.delivery is DeliveryMode.vendor_package:
-            # One opaque package that the platform's own updater applies; otaclient
-            # fetches it and the installer hands it over.
-            assert _config.package is not None  # the schema refuses the pair
-            _blobs.append(PlannedBlob(_config.package, "the vendor package"))
+            _blobs.append(self._package_or_delta(_config))
         # Every agent bundle the image ships: which one to install is the installer's
         # choice, and they are megabytes beside a payload of gigabytes.
         if self.update_agent_manifest is not None:
@@ -444,9 +445,33 @@ class PartitionImageUpdater:
         self._ensure_the_delta_fits(entry.delta, what, data_image=data_image)
         return PlannedBlob(entry.delta, f"{what} delta")
 
+    def _package_or_delta(self, config: PartitionImageConfig) -> PlannedBlob:
+        """The vendor package, one opaque blob the platform's own updater applies and
+        the installer hands over; or, when the payload ships the package as a delta,
+        the delta once the device holds its source. Such a payload does not ship the
+        package, so a delta the device cannot apply is a refusal, never the package.
+
+        The source is a partition of the running slot, named by role, and the
+        installer answers for one role only (`SOURCE_DIGEST_ROLE`): a delta from any
+        other is refused without asking, as the installer would hash other bytes.
+        """
+        assert config.package is not None  # the schema refuses the pair
+        _delta = config.package_delta
+        if _delta is None:
+            return PlannedBlob(config.package, "the vendor package")
+        _role = _delta.annotations.source_role
+        if _role != SOURCE_DIGEST_ROLE:
+            raise ota_errors.DeltaNotApplicable(
+                f"the vendor package delta is built from the {_role} partition, and "
+                f"this ECU's installer only tells what its {SOURCE_DIGEST_ROLE} holds",
+                module=__name__,
+            )
+        self._ensure_the_delta_fits(_delta, "the vendor package")
+        return PlannedBlob(_delta, "the vendor package delta")
+
     def _ensure_the_delta_fits(
         self,
-        delta: PartitionDeltaDescriptor,
+        delta: PartitionDeltaDescriptor | PackageDeltaDescriptor,
         what: str,
         *,
         data_image: str | None = None,
@@ -509,10 +534,11 @@ class PartitionImageUpdater:
         reported by the download itself. What an interrupted download left in
         `<digest>.part` is continued, so only the rest of that blob needs room.
 
-        For a vendor package the room checked is the package's only, as published.
-        Unpacking it, and any copy staged from it, are the installer's: the DPI does
-        both on persistent storage it manages, and keeps a free-space floor of its
-        own there, so it refuses an install that would not fit and says why."""
+        For a vendor package the room checked is what is published of it, the
+        package or its delta. Rebuilding it from the delta, unpacking it, and any
+        copy staged from it are the installer's: the DPI does them on persistent
+        storage it manages, and keeps a free-space floor of its own there, so it
+        refuses an install that would not fit and says why."""
         self.image_dir.mkdir(exist_ok=True, parents=True)
         _free = shutil.disk_usage(self.image_dir).free
         _have = 0

@@ -143,6 +143,11 @@ class PartitionInstallerVerdict(PartitionInstallError):
     finish in time or was killed: what that one left is not known."""
 
 
+SOURCE_DIGEST_ROLE = "rootfs"
+"""The partition role `PartitionInstallerProtocol.source_digest` hashes when no data
+image is named: the installer is asked for no role, and answers for this one."""
+
+
 @runtime_checkable
 class PartitionInstallerProtocol(Protocol):
     """What writes a partition-based OTA image payload on this device.
@@ -156,8 +161,9 @@ class PartitionInstallerProtocol(Protocol):
 
     @abstractmethod
     def source_digest(self, *, size: int, data_image: str | None = None) -> str:
-        """The hex sha256 of the first <size> bytes of the committed slot, or of the
-            file the data image <data_image> is mounted from.
+        """The hex sha256 of the first <size> bytes of the committed slot's
+            partition of role `SOURCE_DIGEST_ROLE`, or of the file the data image
+            <data_image> is mounted from.
 
         A delta names the bytes it applies to by digest, so this is what tells
             whether a delta fits this device, before it is downloaded.
