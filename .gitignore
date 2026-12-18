@@ -170,3 +170,6 @@ test_result/
 
 # claude planning
 .planning
+
+# ota-image-builder binary downloaded for docker/mini_ota_img (see its README.md)
+/docker/mini_ota_img/ota-image-builder-x86_64
