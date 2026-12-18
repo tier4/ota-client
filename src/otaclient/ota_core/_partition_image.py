@@ -28,7 +28,8 @@ The saving that file-level deduplication gives the other path comes from somewhe
 else here: a partition may ship a block diff against the exact bytes of the committed
 slot, named by digest. Whether it fits is a question only the device can answer, and
 it is asked of the installer before anything is downloaded: a delta that does not fit
-is a payload this device cannot use.
+is a payload this device cannot use, refused as such (`DeltaNotApplicable`) so that
+the same update can be sent as a full image.
 
 What is downloaded is laid out as an unpacked OTA image -- `index.json`, `index.jwt`
 and `blobs/sha256/<digest>` -- because that is what an installer reads: it verifies
@@ -62,6 +63,7 @@ from ota_image_libs.v1.partition_image.schema import (
     DataImageEntry,
     DeliveryMode,
     PartitionAction,
+    PartitionDeltaDescriptor,
     PartitionEntry,
     PartitionImageConfig,
     PartitionImageManifest,
@@ -85,8 +87,8 @@ from otaclient._utils import safe_dir_name
 from otaclient.boot_control.protocol import (
     BootControllerProtocol,
     PartitionInstallerProtocol,
-    PartitionInstallerVerdict,
     PartitionInstallError,
+    PartitionInstallerVerdict,
 )
 from otaclient.configs.cfg import ecu_info
 from otaclient.ota_core._common import download_exception_handler
@@ -439,42 +441,40 @@ class PartitionImageUpdater:
         assert entry.image is not None
         if entry.delta is None:
             return PlannedBlob(entry.image, f"{what} image")
-        if self._delta_fits(entry, data_image=data_image):
-            return PlannedBlob(entry.delta, f"{what} delta")
-        raise ota_errors.ApplyOTAUpdateFailed(
-            f"{what} delta does not apply: this ECU does not hold the bytes it was "
-            "built from; use a full image or a delta from the version this ECU runs",
-            module=__name__,
-        )
+        self._ensure_the_delta_fits(entry.delta, what, data_image=data_image)
+        return PlannedBlob(entry.delta, f"{what} delta")
 
-    def _delta_fits(
+    def _ensure_the_delta_fits(
         self,
-        entry: PartitionEntry | DataImageEntry,
+        delta: PartitionDeltaDescriptor,
+        what: str,
         *,
         data_image: str | None = None,
-    ) -> bool:
-        """Whether the committed slot (or the named data image's file) holds the bytes
-        the delta names, as the installer hashes them; an installer that cannot
-        answer is a refusal."""
-        _delta = entry.delta
-        assert _delta is not None
+    ) -> None:
+        """Refuse the delta unless the committed slot (or the named data image's
+        file) holds the bytes it names, as the installer hashes them. An installer
+        that cannot answer is a refusal too: a delta is only ever applied to bytes
+        the device has been seen to hold."""
         try:
             _on_device = self._installer.source_digest(
-                size=_delta.annotations.source_size, data_image=data_image
+                size=delta.annotations.source_size, data_image=data_image
             )
         except PartitionInstallError as e:
-            logger.warning(f"cannot tell whether the {entry.name} delta applies: {e!r}")
-            return False
+            raise ota_errors.DeltaNotApplicable(
+                f"cannot tell whether {what} delta applies to this ECU: "
+                f"{ota_errors.describe_exc(e)}",
+                module=__name__,
+            ) from e
 
-        _wanted_hex = _delta.annotations.source_digest.split(":")[-1]
+        _wanted_hex = delta.annotations.source_digest.split(":")[-1]
         if _on_device == _wanted_hex:
-            logger.info(f"the {entry.name} delta applies to this device")
-            return True
-        logger.info(
-            f"the {entry.name} delta applies to {_wanted_hex[:12]}... but this device "
-            f"holds {_on_device[:12]}..."
+            logger.info(f"{what} delta applies to this device")
+            return
+        raise ota_errors.DeltaNotApplicable(
+            f"{what} delta is built from sha256:{_wanted_hex[:12]}..., this ECU "
+            f"holds sha256:{_on_device[:12]}...",
+            module=__name__,
         )
-        return False
 
     # ------ fetching and applying ------ #
 

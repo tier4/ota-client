@@ -87,8 +87,8 @@ from otaclient._types import (
 )
 from otaclient._utils import safe_dir_name
 from otaclient.boot_control.protocol import (
-    PartitionInstallerVerdict,
     PartitionInstallError,
+    PartitionInstallerVerdict,
 )
 from otaclient.metrics import OTAMetricsData
 from otaclient.ota_core import _partition_image as _mod
@@ -678,7 +678,9 @@ class TestPlan:
         _updater = make_updater(tmp_path)
         _updater.image_config = config(rootfs(delta=delta_against(SOMETHING_ELSE)))
 
-        with pytest.raises(ota_errors.ApplyOTAUpdateFailed, match="does not hold"):
+        with pytest.raises(
+            ota_errors.DeltaNotApplicable, match="the rootfs delta is built from"
+        ):
             _updater.plan()
 
     def test_an_installer_that_cannot_answer_is_a_refusal(self, tmp_path: Path):
@@ -687,7 +689,7 @@ class TestPlan:
         _updater = make_updater(tmp_path, FakeInstaller(digest_error=True))
         _updater.image_config = config(rootfs(delta=delta_against(ON_DEVICE)))
 
-        with pytest.raises(ota_errors.ApplyOTAUpdateFailed):
+        with pytest.raises(ota_errors.DeltaNotApplicable, match="cannot tell"):
             _updater.plan()
 
     def test_partitions_that_carry_nothing_are_not_downloads(self, tmp_path: Path):
@@ -740,7 +742,7 @@ class TestPlan:
             data_images=(data_image(delta=delta_against(ON_DEVICE)),),
         )
         with pytest.raises(
-            ota_errors.ApplyOTAUpdateFailed, match="ml_package data image delta"
+            ota_errors.DeltaNotApplicable, match="ml_package data image delta"
         ):
             _updater.plan()
 
@@ -1441,9 +1443,7 @@ class TestExecute:
         _updater = make_full_updater(
             tmp_path,
             pool=pool,
-            installer=FakeInstaller(
-                install_error=PartitionInstallerVerdict("refused")
-            ),
+            installer=FakeInstaller(install_error=PartitionInstallerVerdict("refused")),
         )
 
         with pytest.raises(ota_errors.PartitionInstallFailed, match="^refused$"):

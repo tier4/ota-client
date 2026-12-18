@@ -93,6 +93,7 @@ class TestErrorCodeDefinition:
             "InvalidStatusForOTARollback",
             "OTAImageInvalid",
             "OTAImageNoPayloadForECU",
+            "DeltaNotApplicable",
             "MetadataJWTVerficationFailed",
             "MetadataJWTInvalid",
             "BootControlBSPVersionCompatibilityFailed",
