@@ -26,7 +26,8 @@ partition.
 
 The saving that file-level deduplication gives the other path comes from somewhere
 else here: a partition, a data image or a vendor package may ship a block diff against
-the exact bytes of the committed slot (or of the data image's file), named by digest.
+the exact bytes the device holds, named by digest: the committed slot's for a
+partition, the running slot's for a vendor package, the file of a data image.
 Whether it fits is a question only the device can answer, and it is asked of the
 installer before anything is downloaded: a delta that does not fit is a payload this
 device cannot use, refused as such (`DeltaNotApplicable`) so that the same update can
@@ -476,8 +477,9 @@ class PartitionImageUpdater:
         *,
         data_image: str | None = None,
     ) -> None:
-        """Refuse the delta unless the committed slot (or the named data image's
-        file) holds the bytes it names, as the installer hashes them. An installer
+        """Refuse the delta unless the bytes the installer applies it from (the
+        committed slot's for a partition, the running slot's for a vendor package,
+        the named data image's file) are the ones it names. An installer
         that cannot answer is a refusal too: a delta is only ever applied to bytes
         the device has been seen to hold."""
         try:

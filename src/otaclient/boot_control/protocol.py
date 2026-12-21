@@ -79,7 +79,7 @@ class BootControllerProtocol(Protocol):
 
         On a partition-based layout it is what a delta in a vendor package (DRIVE
             Update's) is applied on, the inactive chain. A delta the installer applies
-            itself is applied on the committed slot instead (`source_digest`).
+            itself is not (`source_digest`).
         """
 
     @abstractmethod
@@ -161,9 +161,11 @@ class PartitionInstallerProtocol(Protocol):
 
     @abstractmethod
     def source_digest(self, *, size: int, data_image: str | None = None) -> str:
-        """The hex sha256 of the first <size> bytes of the committed slot's
-            partition of role `SOURCE_DIGEST_ROLE`, or of the file the data image
-            <data_image> is mounted from.
+        """The hex sha256 of the first <size> bytes of the partition of role
+            `SOURCE_DIGEST_ROLE` that the installer applies a delta from, or of the
+            file the data image <data_image> is mounted from. That partition is the
+            committed slot's for a partition delta and the running slot's for a
+            vendor package delta.
 
         A delta names the bytes it applies to by digest, so this is what tells
             whether a delta fits this device, before it is downloaded.
