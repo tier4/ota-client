@@ -187,6 +187,7 @@ class OTAErrorCode(int, Enum):
     E_BOOTCONTROL_BSP_VERSION_COMPATIBILITY_FAILED = 462
     E_OVERLAY_NOT_APPLICABLE = 463
     E_OTA_IMAGE_NO_PAYLOAD_FOR_ECU = 464
+    E_DELTA_NOT_APPLICABLE = 465
     # client update
     E_CLIENT_UPDATE_SAME_VERSIONS = 470
     # aborted by the requester(client closed request)
@@ -413,6 +414,18 @@ class OTAImageNoPayloadForECU(OTAImageInvalid):
     failure_errcode: OTAErrorCode = OTAErrorCode.E_OTA_IMAGE_NO_PAYLOAD_FOR_ECU
     failure_description: str = "OTA image has no payload for this ECU"
     failure_action: str = "use an image built for this ECU's ID and OTA release key"
+
+
+class DeltaNotApplicable(OTAImageInvalid):
+    """The OTA image ships a delta (of a partition, a data image or the vendor
+    package) that this ECU is not seen to hold the source of: the bytes the delta
+    names are not what the ECU holds, or the ECU cannot tell. Refused before any of
+    the payload's blobs is downloaded, so nothing is changed and the same update as
+    a full image can follow: a full image does not depend on what the ECU holds."""
+
+    failure_errcode: OTAErrorCode = OTAErrorCode.E_DELTA_NOT_APPLICABLE
+    failure_description: str = "delta does not fit this ECU, nothing is changed"
+    failure_action: str = "use the full image or a delta from the running image"
 
 
 class UpdateRequestCookieInvalid(OTAErrorRecoverable):

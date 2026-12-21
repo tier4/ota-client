@@ -406,9 +406,11 @@ class OTAClient:
 
     def _report_standby_image_id(self) -> None:
         """Report the image the standby slot holds, as otaclient recorded it: on a
-        partition-based layout, what a vendor package delta is applied on. Let through
-        as the version file's image ID is (`IMAGE_ID_RE`): the record names what a
-        request named, and it goes into the logs and the status API as it is."""
+        partition-based layout, what a delta inside a vendor package (the platform's
+        updater's own) is applied on; a `package_delta` is taken from the running
+        slot instead. Let through as the version file's image ID is (`IMAGE_ID_RE`):
+        the record names what a request named, and it goes into the logs and the
+        status API as it is."""
         try:
             _image_id = self.boot_controller.load_standby_image_id()
             if _image_id and not IMAGE_ID_RE.fullmatch(_image_id):

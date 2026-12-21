@@ -88,7 +88,9 @@ below this, so that a reset that does not come is reported in the DPI's words
 rather than as a timeout here. On DriveOS that bound is 360 s."""
 
 SOURCE_DIGEST_MIN_RATE = 32 << 20
-"""`source-digest` reads and hashes the committed slot up to the delta's source size,
+"""`source-digest` reads and hashes the delta's source partition (the committed
+slot's for a partition delta, the running slot's for a vendor package delta) up to
+the delta's source size,
 gigabytes on eMMC or SATA. Its timeout grows with the size at this assumed rate
 (bytes per second), with `DEFAULT_TIMEOUT` as the floor."""
 
@@ -415,8 +417,10 @@ class DPIClient:
     # ------ PartitionInstallerProtocol ------ #
 
     def source_digest(self, *, size: int, data_image: str | None = None) -> str:
-        """The hex sha256 of the first `size` bytes of the committed slot, or of the
-        file the named data image is mounted from.
+        """The hex sha256 of the first `size` bytes of the partition the DPI applies
+        a delta from (the committed slot's for a partition delta, the running slot's
+        for a vendor package delta), or of the file the named data image is mounted
+        from.
 
         What a delta says it applies to is named by digest, never by version, so this
         is the only thing that tells us whether a delta fits this device -- and it has

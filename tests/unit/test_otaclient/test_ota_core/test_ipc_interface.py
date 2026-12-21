@@ -195,6 +195,58 @@ class TestOTAClient:
         assert _kwargs["staging_dir"] == Path("/opt/data/otaclient/staging")
         assert _kwargs["boot_controller"] is _boot_controller
 
+    def test_a_delta_that_does_not_fit_is_reported_as_e465_and_recoverable(
+        self, mocker: pytest_mock.MockerFixture
+    ):
+        """What the status API reports when a partition-based payload's delta does
+        not fit this ECU: FAILURE with E465, recoverable, the code the caller tells
+        it apart by to send the full image instead. Persisted as any failure is."""
+
+        class _PartitionLayoutBootController(
+            BootControllerProtocol, PartitionLayoutBootControllerProtocol, Protocol
+        ): ...
+
+        _boot_controller = mocker.MagicMock(spec=_PartitionLayoutBootController)
+        _boot_controller.payload_staging_dir = Path("/opt/data/otaclient/staging")
+        self.ota_client.boot_controller = _boot_controller
+        self.ota_client.ca_store = mocker.MagicMock()
+        mocker.patch(f"{OTA_CORE_MAIN_MODULE}.check_if_ota_image_v1", return_value=True)
+        mocker.patch(f"{OTA_CORE_MAIN_MODULE}.has_overlay_for", return_value=False)
+        _partition_updater = mocker.MagicMock(spec=OTAUpdaterForPartitionImage)
+        _partition_updater.execute.side_effect = ota_errors.DeltaNotApplicable(
+            "the vendor package delta is built from sha256:aaaaaaaaaaaa..., "
+            "this ECU holds sha256:bbbbbbbbbbbb...",
+            module=__name__,
+        )
+        mocker.patch(
+            f"{OTA_CORE_MAIN_MODULE}.OTAUpdaterForPartitionImage",
+            return_value=_partition_updater,
+        )
+        mocker.patch.object(type(self.ota_client._metrics), "publish")
+        mocker.patch.object(self.ota_client, "_exit_from_dynamic_client")
+        _on_failure_spy = mocker.spy(self.ota_client, "_on_failure")
+
+        self.ota_client.update(
+            request=UpdateRequestV2(
+                version=self.UPDATE_FIRMWARE_VERSION,
+                url_base=self.OTA_IMAGE_URL,
+                cookies_json=self.UPDATE_COOKIES_JSON,
+                request_id="test-request-id",
+                session_id="test_a_delta_that_does_not_fit",
+            )
+        )
+
+        assert self.ota_client.live_ota_status == OTAStatus.FAILURE
+        _reported = _on_failure_spy.call_args.kwargs
+        assert _reported["failure_reason"].startswith(
+            "E465: delta does not fit this ECU, nothing is changed; cause: "
+            "the vendor package delta is built from sha256:aaaaaaaaaaaa..."
+        )
+        assert _reported["failure_type"] == FailureType.RECOVERABLE
+        _stored = _boot_controller.store_failure_info.call_args.kwargs
+        assert _stored["failure_reason"] == _reported["failure_reason"]
+        assert _stored["failure_type"] == FailureType.RECOVERABLE
+
     def test_update_with_a_legacy_image_on_a_partition_layout_is_refused(
         self, mocker: pytest_mock.MockerFixture
     ):
