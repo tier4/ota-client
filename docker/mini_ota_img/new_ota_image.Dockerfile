@@ -14,12 +14,12 @@ FROM ${SYS_IMG} AS sys_img
 
 FROM ${UBUNTU_BASE} AS ota_img_builder
 
-ARG OTA_IMAGE_BUILDER_RELEASE="https://github.com/tier4/ota-image-builder/releases/download/v0.3.2/ota-image-builder-x86_64"
+# ota-image-builder v0.3.2 x86_64, downloaded into docker/mini_ota_img/ before the build (see README.md)
+ARG OTA_IMAGE_BUILDER_SHA256="30ada4217f9b3156fa95d64e91120e031e77222c0e4f665f05f6f078e2163607"
 
 SHELL ["/bin/bash", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
 
-ENV OTA_IMAGE_BUILDER_RELEASE=${OTA_IMAGE_BUILDER_RELEASE}
 ENV OTA_IMAGE_SERVER_ROOT="/ota-image"
 ENV ROOTFS="/rootfs"
 ENV CERTS_DIR="/certs"
@@ -27,6 +27,7 @@ ENV BUILD_ROOT="/tmp/build_root"
 
 COPY --chmod=755 ./docker/mini_ota_img/keys/gen_certs.sh ${CERTS_DIR}/gen_certs.sh
 COPY ./docker/mini_ota_img/ota_image_builder ${BUILD_ROOT}
+COPY --chmod=755 ./docker/mini_ota_img/ota-image-builder-x86_64 ${BUILD_ROOT}/ota-image-builder
 
 WORKDIR ${BUILD_ROOT}
 
@@ -34,11 +35,10 @@ RUN --mount=type=bind,source=/,target=/rootfs,from=sys_img,rw \
     set -eux; \
     apt-get update -qq; \
     apt-get install -y -qq --no-install-recommends \
-        ca-certificates wget; \
+        openssl; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/*; \
-    wget ${OTA_IMAGE_BUILDER_RELEASE} -O ${BUILD_ROOT}/ota-image-builder; \
-    chmod +x ota-image-builder; \
+    echo "${OTA_IMAGE_BUILDER_SHA256}  ${BUILD_ROOT}/ota-image-builder" | sha256sum -c -; \
     # --- generate certs --- #
     pushd ${CERTS_DIR}; \
     bash ${CERTS_DIR}/gen_certs.sh; \
