@@ -475,8 +475,18 @@ class OTAStatusFilesControl:
             self._store_standby_status(OTAStatus.FAILURE)
 
     def on_abort(self):
-        """Store ABORTED to status file on abort."""
+        """Store ABORTED to status file on abort, and point slot_in_use back to the
+        active slot.
+
+        An abort is accepted only between pre_update and post_update, so the standby
+        slot was never switched to. pre_update set slot_in_use to the standby slot;
+        left as it is, every following startup reports a failed switch that never
+        happened. It is rewritten only when it was changed, as rewriting it drops
+        the standby slot's image record (see load_recorded_standby_image_id).
+        """
         self._store_current_status(OTAStatus.ABORTED)
+        if self._load_current_slot_in_use() != self.active_slot:
+            self._store_current_slot_in_use(self.active_slot)
 
     # failure info control
 
